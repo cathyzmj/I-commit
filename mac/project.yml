@@ -32,6 +32,8 @@ targets:
         CFBundleDisplayName: "I Commit!"
         CFBundleName: "I Commit!"
         LSApplicationCategoryType: public.app-category.productivity
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         AppGroupID: $(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).commitments
         AppHost: $(APP_HOST)
         CFBundleURLTypes:
@@ -62,6 +64,8 @@ targets:
       properties:
         CFBundleDisplayName: "I Commit!"
         CFBundleName: "I Commit!"
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         AppGroupID: $(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).commitments
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
