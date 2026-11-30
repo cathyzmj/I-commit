@@ -1,4 +1,4 @@
--- One table for everything the server stores (sync documents, widget summaries).
+-- One table for everything the server stores (sync documents and the like).
 -- Apply with:  npx wrangler d1 execute commitments --remote --file server/schema.sql
 CREATE TABLE IF NOT EXISTS kv (
   store      TEXT    NOT NULL,

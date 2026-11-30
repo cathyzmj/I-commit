@@ -119,7 +119,6 @@ function flush() {
   saveTimer = null;
   const changed = stampChanges();
   writeState().catch((e) => toast('Could not save: ' + e.message));
-  scheduleWidgetPush();
   scheduleOutbound();
   buddyAutoTick();
   if (myProfile && (myProfile.share_calendar !== 'off' || calPeople.length)) scheduleShare();
@@ -145,7 +144,6 @@ function defaultState() {
     commitments: [], // new people start with an empty list and add their own
     weeks: {},
     calendars: { feeds: [] },
-    widget: { enabled: false, token: null, lastPush: null, lastError: null },
     sync: freshSync(),
     apps: { items: [], fetchedAt: null, error: null, setup: false },
     trees: [], tests: [], notes: [], buddy: null, testRoutine: null, account: null,
@@ -206,11 +204,7 @@ function migrate(s) {
   s.commitments = s.commitments.map(normaliseCommitment);
   const feeds = s.calendars && Array.isArray(s.calendars.feeds) ? s.calendars.feeds : [];
   const obj = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
-  const wd = obj(s.widget);
-  s.widget = {
-    enabled: !!wd.enabled && /^[A-Za-z0-9_-]{32,128}$/.test(wd.token || ''), token: wd.token || null,
-    lastPush: wd.lastPush || null, lastError: wd.lastError || null,
-  };
+  delete s.widget; // the old Scriptable widget's key
   const ap = obj(s.apps);
   s.apps = { items: Array.isArray(ap.items) ? ap.items : [], fetchedAt: ap.fetchedAt || null, error: ap.error || null, setup: !!ap.setup };
   const sy = obj(s.sync);
@@ -423,8 +417,6 @@ function itemsOf(w, freq) {
   return Object.entries(w.items).filter(([, it]) => it.freq === freq)
     .sort((a, b) => (freq === 'once' ? onceSortKey(a[1]).localeCompare(onceSortKey(b[1])) : 0) || a[1].order - b[1].order);
 }
-// Schedule items are repeating calendar events (e.g. lectures): shown on the calendar and in the
-// day's schedule, but not to-dos, so they don't count towards % ticked or planned/actual hours.
 const isTask = ([, it]) => !it.schedule;
 const locationOf = (x) => ((x.notes || '').startsWith('📍') ? x.notes.split('\n')[0].replace('📍', '').trim() : '');
 // Week items don't carry notes, so look the location up on the commitment itself.
@@ -469,7 +461,7 @@ function parseHash() {
   const [a, b, c] = location.hash.replace(/^#\/?/, '').split('/');
   if (a === 'c' && b) return { tab: 'commitments', id: b, edit: c === 'edit' };
   if (a === 'apps') return { tab: 'apps', day: /^\d{4}-\d{2}-\d{2}$/.test(b || '') ? b : null };
-  if (a === 'widget') return { tab: 'commitments', page: 'widget' };
+  if (a === 'widget') return { tab: 'plan' };
   if (a === 'sync') return { tab: 'commitments', page: 'sync' };
   if (a === 'account') return { tab: 'commitments', page: 'account' };
   if (a === 'reminders') return { tab: 'commitments', page: 'notify' };
@@ -522,7 +514,6 @@ function render() {
   if (route.page === 'sync') html = syncPageHtml();
   else if (route.page === 'account') html = accountPageHtml();
   else if (route.page === 'notify') html = notifyPageHtml();
-  else if (route.page === 'widget') html = widgetPageHtml();
   else if (route.page === 'calendar') html = calendarPageHtml();
   else if (route.page === 'review') html = reviewPageHtml();
   else if (route.page === 'project') html = projectPageHtml();
@@ -2743,19 +2734,8 @@ function reviewPageHtml() {
     </form>`;
 }
 
-// ---------- Phone widget (Scriptable) ----------
-// The widget can't read this app's storage, so the app sends a compact summary to /api/widget
-// under a random key; the Scriptable script (widget/commitments-widget.js) reads it back.
-const WIDGET_PUSH_DELAY = 3000;
-let widgetTimer = null;
-let lastWidgetSig = '';
-let widgetTemplate = null;
-
-function newWidgetKey() {
-  const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
+// ---------- Widget summary ----------
+// The iPhone and Mac apps call widgetSnapshot() from Swift and hand the result to their widgets.
 function widgetSnapshot() {
   const wk = currentWeekKey();
   const w = getWeek(wk);
@@ -2783,127 +2763,9 @@ function widgetSnapshot() {
   };
 }
 
-function scheduleWidgetPush(delay = WIDGET_PUSH_DELAY) {
-  if (!state.widget.enabled) return;
-  clearTimeout(widgetTimer);
-  widgetTimer = setTimeout(() => pushWidget(), delay);
-}
-
-async function pushWidget({ force = false } = {}) {
-  clearTimeout(widgetTimer);
-  widgetTimer = null;
-  const wd = state.widget;
-  if (!wd.enabled || !wd.token) return false;
-  const snap = widgetSnapshot();
-  const { updatedAt, ...rest } = snap;
-  const sig = JSON.stringify(rest);
-  if (!force && sig === lastWidgetSig) return true;
-  try {
-    const res = await fetch('/api/widget', {
-      method: 'PUT', keepalive: true, body: JSON.stringify(snap),
-      headers: { authorization: `Bearer ${wd.token}`, 'content-type': 'application/json' },
-    });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `Widget update failed (${res.status})`);
-    lastWidgetSig = sig;
-    wd.lastPush = updatedAt;
-    wd.lastError = null;
-    return true;
-  } catch (e) {
-    wd.lastError = navigator.onLine ? e.message : 'Offline. Will send when you are back online.';
-    return false;
-  } finally {
-    writeState().catch(() => {});
-    if (route.page === 'widget') render();
-  }
-}
-
-async function deleteWidgetData(token) {
-  const res = await fetch('/api/widget', { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
-  if (!res.ok) throw new Error('Couldn’t reach the server. Try again when online.');
-}
-
-function widgetScript() {
-  return widgetTemplate && widgetTemplate.replaceAll('__WIDGET_KEY__', state.widget.token).replaceAll('__ORIGIN__', location.origin);
-}
-async function loadWidgetTemplate() {
-  if (widgetTemplate) return;
-  try {
-    widgetTemplate = await (await fetch('widget/commitments-widget.js')).text();
-    if (route.page === 'widget') render();
-  } catch { /* shown as unavailable on the page */ }
-}
-
-async function widgetAction(act) {
-  const wd = state.widget;
-  if (act === 'widget-on') {
-    wd.enabled = true;
-    wd.token = wd.token || newWidgetKey();
-    save(); render();
-    if (await pushWidget({ force: true })) toast('Widget sharing is on');
-  } else if (act === 'widget-send') {
-    toast((await pushWidget({ force: true })) ? 'Sent to widget' : wd.lastError);
-  } else if (act === 'widget-off' || act === 'widget-reset') {
-    if (act === 'widget-reset' && !confirm('Make a new widget key? Widgets using the old script stop working until you paste the new script.')) return;
-    try { await deleteWidgetData(wd.token); } catch (e) { toast(e.message); return; }
-    lastWidgetSig = '';
-    if (act === 'widget-off') { wd.enabled = false; wd.token = null; wd.lastPush = null; wd.lastError = null; save(); render(); toast('Widget sharing is off'); }
-    else { wd.token = newWidgetKey(); save(); render(); await pushWidget({ force: true }); toast('New key made. Copy the script again.'); }
-  } else if (act === 'widget-copy') {
-    const script = widgetScript();
-    if (!script) { toast('Script still loading…'); return; }
-    navigator.clipboard.writeText(script)
-      .then(() => toast('Widget script copied'))
-      .catch(() => { const d = document.getElementById('scriptBox'); if (d) { d.open = true; d.querySelector('textarea').select(); } toast('Select the script below and copy it'); });
-  }
-}
-
-function widgetPageHtml() {
-  const wd = state.widget;
-  const back = '<button class="icon-btn" data-act="back" aria-label="Back">‹</button>';
-  if (!wd.enabled) {
-    return `
-      <header class="top">${topBar({ left: back, label: 'Scriptable', title: 'Phone widget' })}</header>
-      <section class="card">
-        <div class="card-head"><h2>Today on your Home Screen</h2></div>
-        <p class="pad">See today's progress and what's left, on your Home Screen, Lock Screen or Mac desktop, using the free <b>Scriptable</b> app.</p>
-        <p class="pad small muted">How it works: when you log something, this app sends a short summary (commitment names and today's and this week's progress) to your own site under a private random key. The widget reads it from there. Nothing else leaves your phone.</p>
-        <button class="btn primary full" data-act="widget-on">Turn on</button>
-      </section>`;
-  }
-  loadWidgetTemplate();
-  const script = widgetScript();
-  return `
-    <header class="top">${topBar({ left: back, label: 'Scriptable', title: 'Phone widget' })}</header>
-    <section class="card">
-      <div class="card-head"><h2>Sharing is on</h2></div>
-      <p class="small pad ${wd.lastError ? 'err' : 'muted'}">${wd.lastError ? '⚠️ ' + escapeHtml(wd.lastError) : `Last sent ${ago(wd.lastPush)}. Updates a few seconds after each change.`}</p>
-      <div class="btn-row"><button class="btn" data-act="widget-send">Send now</button><button class="btn" data-act="widget-off">Turn off</button></div>
-    </section>
-    <section class="card howto">
-      <div class="card-head"><h2>Set up the widget</h2></div>
-      <ol>
-        <li>Install <b>Scriptable</b> from the App Store (free).</li>
-        <li><button class="btn primary" data-act="widget-copy" ${script ? '' : 'disabled'}>Copy widget script</button></li>
-        <li>Open Scriptable → tap <b>+</b> → paste → tap the title at the top, rename it <b>Commitments</b> → <b>Done</b>.</li>
-        <li>Long-press your Home Screen → <b>Edit</b> → <b>Add Widget</b> → search <b>Scriptable</b> → pick a size → <b>Add Widget</b>.</li>
-        <li>Long-press the new widget → <b>Edit Widget</b> → <b>Script</b>: <b>Commitments</b>.</li>
-      </ol>
-      <details class="fold-in"><summary>Lock Screen</summary><ol>
-        <li>Long-press the Lock Screen → <b>Customize</b> → <b>Lock Screen</b> → tap the widget area.</li>
-        <li>Add a <b>Scriptable</b> widget, tap it, and choose <b>Commitments</b>.</li></ol></details>
-      <details class="fold-in"><summary>Mac desktop (macOS Sonoma or later)</summary><ol>
-        <li>Your Mac must use the same Apple ID as your iPhone.</li>
-        <li>Right-click the desktop → <b>Edit Widgets</b> → find <b>Scriptable</b> under your iPhone → drag a widget onto the desktop.</li>
-        <li>Then right-click it → <b>Edit</b> → choose <b>Commitments</b>.</li></ol></details>
-      <details class="fold-in" id="scriptBox"><summary>Show script</summary>
-        <textarea readonly rows="8" class="code">${escapeHtml(script || 'Loading…')}</textarea></details>
-      <p class="help">The widget shows what this app last sent, so it updates when you use the app. Tapping the widget opens Scriptable.</p>
-    </section>
-    <section class="card">
-      <div class="card-head"><h2>Private key</h2></div>
-      <p class="small pad muted">The script contains a private key. If you shared it by mistake, make a new one; old copies stop working.</p>
-      <button class="btn warn full" data-act="widget-reset">Make a new key</button>
-    </section>`;
+function newSyncKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
 // ---------- Sync between devices ----------
@@ -3133,7 +2995,6 @@ async function syncNow({ join = false } = {}) {
     const applied = await syncInFlight;
     writeState().catch(() => {});
     if (applied > 0) {
-      scheduleWidgetPush();
       scheduleOutbound();
       if (!formOpen() && !sheetCtx && !typing()) render();
     } else if (route.page === 'sync') {
@@ -3154,7 +3015,7 @@ function stopSync() {
   render();
 }
 
-async function startSync(key = newWidgetKey()) {
+async function startSync(key = newSyncKey()) {
   state.sync = { ...freshSync(), enabled: true, key };
   recordHashes = new Map(); // everything on this device counts as new
   stampChanges();
@@ -3344,7 +3205,7 @@ function signOut() {
   if (!confirm('Sign out on this device? Your data stays in your Google account; this device starts empty until you sign in again.')) return;
   stopGoogleWait();
   sbSignOut();
-  notifyInfo = null; feedInfo = null; outboundAsked = false; lastPlanSig = ''; lastFeedSig = ''; tgWaitStop();
+  feedInfo = null; outboundAsked = false; lastFeedSig = '';
   state = defaultState();
   recordHashes = null;
   save();
@@ -3377,24 +3238,18 @@ function accountPageHtml() {
     </section>${LEGAL_LINKS}`;
 }
 
-// ---------- Reminders (Telegram) and the calendar link ----------
-// Reminders come as Telegram messages from the app's bot, sent by the server (server/notify.mjs)
-// even when the app is closed. The server can't work out your days itself, so after each change
-// the app sends it a small plan of the next 8 days (planForReminders). Timed one-offs, project
-// meetings and application dates also go into a private calendar link (server/feed.mjs) that
-// Google Calendar subscribes to (calendarCopy); no Google permissions are needed for that.
+// ---------- Reminders and the calendar link ----------
+// Reminders come from the iPhone and Mac apps, which schedule them on the device (below). Timed
+// one-offs, project meetings and application dates can also go into a private calendar link
+// (server/feed.mjs) that Google Calendar subscribes to (calendarCopy); no Google permissions are needed.
 const OUTBOUND_DELAY = 3000;
-let notifyInfo = null;     // { prefs, telegram: { name } | null, bot, setup, error } from the server
 let feedInfo = null;       // { url, updatedAt }
-let tgWait = null;         // { until, timer } while you press Start in Telegram
 let outboundAsked = false; // the Reminders page asked the server at least once
-let outboundTimer = null, lastPlanSig = '', lastFeedSig = '';
+let outboundTimer = null, lastFeedSig = '';
 const authHeaders = () => ({ authorization: `Bearer ${state.sync.key}`, 'content-type': 'application/json' });
-const remindersInUse = () => !!(notifyInfo && notifyInfo.telegram);
 const feedInUse = () => !!(feedInfo && feedInfo.url);
 const safeKey = (s) => String(s).replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 100);
 const timeOnly = (t) => (t ? String(t).slice(0, 5) : null);
-const randomCode = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 async function api(path, { method = 'GET', body } = {}) {
   const r = await fetch(path, { method, headers: authHeaders(), body: body ? JSON.stringify(body) : undefined, cache: 'no-store' });
@@ -3404,8 +3259,8 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 
 // ---------- Reminders from the iPhone and Mac apps ----------
-// Inside the apps (version 1.1 on), this page works out the next reminders from the same plan Telegram
-// gets, and the app schedules them on the device. They reflect what this device last saw: a tick made
+// Inside the apps (version 1.1 on), this page works out the next reminders from your next 8 days, and
+// the app schedules them on the device. They reflect what this device last saw: a tick made
 // elsewhere counts once the app has been opened and synced. Settings are kept per device.
 const nativeBridge = () => (/(ICommitApp|CommitmentsMac)\/(1\.[1-9]|[2-9])/.test(navigator.userAgent) && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.native) || null;
 const deviceName = () => (/CommitmentsMac/.test(navigator.userAgent) ? 'Mac' : 'iPhone');
@@ -3456,7 +3311,7 @@ function pushDeviceReminders() {
   sentReminders = json;
   bridge.postMessage({ type: 'reminders', json });
 }
-// The app answers here after asking for, or checking, permission to notify.
+// Called from Swift: the app answers here after asking for, or checking, permission to notify.
 function nativeNotifyResult(allowed) {
   notifyAllowed = !!allowed;
   sentReminders = '';
@@ -3482,7 +3337,7 @@ function saveDeviceReminders(form) {
   render();
 }
 
-// What the server needs to know about the next 8 days.
+// The next 8 days, as reminders see them.
 function planForReminders() {
   const today = todayISO(), days = [], timed = [], deadlines = [];
   const until = addDaysISO(today, 7);
@@ -3558,7 +3413,7 @@ function calendarCopy() {
 // Called after every change (and when the day or synced data changes): sends what's new a few
 // seconds later. A send already waiting isn't pushed back, so a stream of saves can't hold it off.
 function scheduleOutbound(delay = OUTBOUND_DELAY) {
-  if (!state || !state.account || !(remindersInUse() || feedInUse())) return;
+  if (!state || !state.account || !feedInUse()) return;
   if (outboundTimer && delay >= OUTBOUND_DELAY) return;
   clearTimeout(outboundTimer);
   outboundTimer = setTimeout(sendOutbound, delay);
@@ -3567,12 +3422,6 @@ async function sendOutbound() {
   clearTimeout(outboundTimer);
   outboundTimer = null;
   if (!state.account || !navigator.onLine) return;
-  if (remindersInUse()) {
-    const plan = planForReminders(), sig = JSON.stringify(plan);
-    if (sig !== lastPlanSig) {
-      try { await api('/api/notify/plan', { method: 'PUT', body: { plan } }); lastPlanSig = sig; } catch { /* tried again after the next change */ }
-    }
-  }
   if (feedInUse()) {
     const body = calendarCopy(), sig = JSON.stringify(body);
     if (sig !== lastFeedSig) {
@@ -3585,61 +3434,11 @@ async function sendOutbound() {
 // What the server has: asked when you sign in, open the app, or open the Reminders page.
 async function loadOutboundStatus() {
   if (!state.account || !state.sync.enabled) return;
-  const [n, f] = await Promise.allSettled([api('/api/notify'), api('/api/feed')]);
+  const [f] = await Promise.allSettled([api('/api/feed')]);
   outboundAsked = true;
-  if (n.status === 'fulfilled') notifyInfo = n.value;
   if (f.status === 'fulfilled') feedInfo = f.value;
   if (route.page === 'notify') render();
   scheduleOutbound(500);
-}
-
-// Connecting Telegram: the app opens the bot with a one-time code (straight from the tap, so it
-// isn't blocked as a pop-up) and tells the server the code; pressing Start there links the chat.
-function telegramConnect() {
-  const bot = notifyInfo && notifyInfo.bot;
-  if (!bot) { toast((notifyInfo && notifyInfo.error) || 'Telegram isn’t ready yet. Try again in a moment.'); loadOutboundStatus(); return; }
-  const code = randomCode();
-  window.open(`https://t.me/${encodeURIComponent(bot)}?start=${code}`, '_blank');
-  api('/api/notify/telegram', { method: 'POST', body: { code } }).catch((e) => toast(e.message));
-  tgWaitStop();
-  tgWait = { until: Date.now() + 10 * 60e3 };
-  tgWait.timer = setInterval(async () => {
-    if (Date.now() > tgWait.until) { tgWaitStop(); render(); return; }
-    try {
-      const n = await api('/api/notify');
-      if (n.telegram) {
-        tgWaitStop();
-        notifyInfo = n;
-        lastPlanSig = '';
-        scheduleOutbound(0);
-        render();
-        toast('Telegram connected');
-      }
-    } catch { /* offline for a moment */ }
-  }, 2000);
-  render();
-}
-function tgWaitStop() { if (tgWait) clearInterval(tgWait.timer); tgWait = null; }
-async function telegramDisconnect() {
-  if (!confirm('Stop reminders in Telegram? You can connect again any time.')) return;
-  try { notifyInfo = { ...notifyInfo, ...(await api('/api/notify/telegram', { method: 'DELETE' })) }; render(); toast('Telegram disconnected'); }
-  catch (e) { toast(e.message); }
-}
-async function notifyTest(summary) {
-  try {
-    await sendOutbound();
-    const r = await api('/api/notify/test', { method: 'POST', body: { summary } });
-    toast(r.sent ? 'Sent. Check Telegram.' : r.error);
-  } catch (e) { toast(e.message); }
-}
-async function saveNotifyPrefs(form) {
-  const f = new FormData(form);
-  const prefs = {
-    timed: f.has('timed'), lead: Number(f.get('lead')), deadlines: f.has('deadlines'), deadlineTime: f.get('deadlineTime'),
-    routines: f.has('routines'), nudgeTime: f.get('nudgeTime'), summary: f.has('summary'), summaryTime: f.get('summaryTime'),
-  };
-  try { notifyInfo = { ...notifyInfo, ...(await api('/api/notify/prefs', { method: 'PUT', body: { prefs } })) }; toast('Saved'); }
-  catch (e) { toast(e.message); }
 }
 
 async function feedAction(act) {
@@ -3668,7 +3467,7 @@ async function feedAction(act) {
 // Google Calendar's own "add this calendar" page, for a calendar link (webcal:).
 const googleSubscribeUrl = (url) => `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(url.replace(/^https:/, 'webcal:'))}`;
 
-// The choices of what to be reminded about, shared by the device card and Telegram's.
+// The choices of what to be reminded about.
 function reminderChoices(p) {
   const sel = (name, opts, cur) => `<select name="${name}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   const time = (name, v) => `<input type="time" name="${name}" value="${escapeHtml(v || '')}" required>`;
@@ -3694,26 +3493,21 @@ function deviceRemindersHtml() {
 }
 function notifyPageHtml() {
   const back = '<button class="icon-btn" data-act="back" aria-label="Back">‹</button>';
-  const head = `<header class="top">${topBar({ left: back, label: nativeBridge() ? 'Notifications · Google Calendar' : 'Telegram · Google Calendar', title: 'Reminders' })}</header>`
-    + deviceRemindersHtml();
+  const head = `<header class="top">${topBar({ left: back, label: nativeBridge() ? 'Notifications · Google Calendar' : 'Google Calendar', title: 'Reminders' })}</header>`
+    + deviceRemindersHtml()
+    + (nativeBridge() ? '' : `<section class="card" data-section="Notifications"><div class="card-head"><h2>Notifications</h2></div>
+      <p class="small pad muted">Reminders come from the I Commit! apps for iPhone and Mac. This website doesn’t send any.</p></section>`);
   if (!state.account) {
-    return head + `<section class="card banner-card"><b>Sign in with Google first</b>
-      <p class="small">Reminders and the calendar link belong to your account, so they work from any device.</p>
+    return head + `<section class="card banner-card"><b>Sign in with Google for the calendar link</b>
+      <p class="small">The link belongs to your account, so it works from any device.</p>
       <div class="btn-row"><a class="btn primary" href="#/account">Sign in with Google</a></div></section>`;
   }
-  if (!notifyInfo || !feedInfo) {
+  if (!feedInfo) {
     if (!outboundAsked) { loadOutboundStatus(); return head + '<section class="card"><p class="muted pad">Loading…</p></section>'; }
     return head + `<section class="card empty"><p><b>Couldn’t reach the server</b></p><p class="small muted">Check you’re online, then try again.</p>
       <button class="btn" data-act="notify-retry">Try again</button></section>`;
   }
-  const n = notifyInfo, p = n.prefs, f = feedInfo;
-  const tgCard = n.setup ? '<p class="small pad muted">Telegram isn’t set up on the server yet (the bot token; see the README).</p>'
-    : n.telegram ? `<p class="small pad">✅ Connected to <b>${escapeHtml(n.telegram.name || 'your Telegram')}</b>. Send <b>/today</b> to the bot any time for today’s plan.</p>
-        <div class="btn-row"><button class="btn" data-act="notify-test">Send a test</button><button class="btn" data-act="tg-disconnect">Disconnect</button></div>`
-    : tgWait ? `<p class="pad"><b>Press Start in Telegram…</b><br><span class="small muted">This page carries on by itself once you have.</span></p>
-        <div class="btn-row"><button class="btn" data-act="tg-connect">Open Telegram again</button><button class="btn" data-act="tg-cancel">Cancel</button></div>`
-    : `${n.error ? `<p class="small pad err">⚠️ ${escapeHtml(n.error)}</p>` : ''}<button class="btn primary full" data-act="tg-connect">Connect Telegram</button>
-        <p class="help pad">Opens <b>@${escapeHtml(n.bot || '…')}</b> in Telegram. Press <b>Start</b> there and you’re done.</p>`;
+  const f = feedInfo;
   const feedCard = !f.url ? `<p class="small pad muted">Makes a private calendar link with your timed one-offs, project meetings and application dates. Add it to Google Calendar once, and it follows your changes here.</p>
       <button class="btn primary full" data-act="feed-make">Make calendar link</button>`
     : `<label class="f pad">Your private calendar link<input id="feedUrl" readonly value="${escapeHtml(f.url)}" onclick="this.select()"></label>
@@ -3726,17 +3520,6 @@ function notifyPageHtml() {
       <p class="help pad">Keep the link private: anyone with it can see these items. Edit items here, not in Google. Don’t add this link back under Calendars, or everything would show twice.</p>
       <div class="btn-row"><button class="btn" data-act="feed-reset">Make a new link</button><button class="btn" data-act="feed-stop">Stop sharing</button></div>`;
   return head + `
-    <section class="card" data-section="Telegram">
-      <div class="card-head"><h2>Telegram</h2></div>
-      <p class="small pad muted">Your reminders arrive as Telegram messages from the I Commit! bot, even when the app is closed.</p>
-      ${tgCard}
-    </section>
-    <form class="card" data-form="notify-prefs" data-section="What to send">
-      <div class="card-head"><h2>What to send</h2></div>
-      ${reminderChoices(p)}
-      ${n.telegram ? '<div class="btn-row"><button class="btn" type="button" data-act="notify-test-summary">Send today’s briefing now</button></div>' : ''}
-      <p class="help pad">Times are this device's time zone. Changes save by themselves.</p>
-    </form>
     <section class="card" data-section="Google Calendar">
       <div class="card-head"><h2>Google Calendar</h2></div>
       ${feedCard}
@@ -6161,8 +5944,7 @@ function openMenu() {
     <div class="menu">
       <a class="btn" href="#/account">${state.account ? `Account · ${escapeHtml(state.account.email)}` : 'Sign in with Google'}</a>
       <a class="btn" href="#/calendar">Calendars</a>
-      <a class="btn" href="#/reminders">${nativeBridge() ? 'Notifications' : 'Reminders'} &amp; Google Calendar</a>
-      <a class="btn" href="#/widget">Phone widget</a>
+      <a class="btn" href="#/reminders">${nativeBridge() ? 'Notifications &amp; Google Calendar' : 'Google Calendar'}</a>
       <a class="btn" href="#/puzzle">Jigsaw</a>
       ${LEGAL_LINKS}
       <button class="btn" data-act="close">Close</button>
@@ -6304,11 +6086,6 @@ document.addEventListener('click', (e) => {
     case 'google-cancel': stopGoogleWait(); render(); break;
     case 'notify-retry': outboundAsked = false; render(); break;
     case 'device-test': if (nativeBridge()) { nativeBridge().postMessage({ type: 'reminders-test' }); toast('A test arrives in a few seconds'); } break;
-    case 'tg-connect': telegramConnect(); break;
-    case 'tg-cancel': tgWaitStop(); render(); break;
-    case 'tg-disconnect': telegramDisconnect(); break;
-    case 'notify-test': notifyTest(false); break;
-    case 'notify-test-summary': notifyTest(true); break;
     case 'feed-make': case 'feed-copy': case 'feed-reset': case 'feed-stop': feedAction(act); break;
     case 'sign-out': signOut(); break;
     case 'signin-hide': try { localStorage.setItem('signinHint', 'off'); } catch {} render(); break;
@@ -6432,7 +6209,6 @@ document.addEventListener('click', (e) => {
     }
     case 'review-all': document.querySelectorAll('input[name="imp"]').forEach((x) => { x.checked = btn.dataset.on === '1'; }); btn.dataset.on = btn.dataset.on === '1' ? '0' : '1'; break;
     case 'sync-on': case 'sync-now': case 'sync-copy': case 'sync-off': case 'sync-delete': syncAction(act); break;
-    case 'widget-on': case 'widget-off': case 'widget-send': case 'widget-reset': case 'widget-copy': widgetAction(act); break;
   }
 });
 
@@ -6493,7 +6269,6 @@ document.addEventListener('change', (e) => {
     state.buddy = prefs; buddyAutoDate = null; save(); render(); return;
   }
   if (e.target.closest('form[data-form="device-reminders"]')) { saveDeviceReminders(e.target.form); return; }
-  if (e.target.closest('form[data-form="notify-prefs"]')) { saveNotifyPrefs(e.target.form); return; }
   const form = e.target.closest('form[data-form="commitment"]');
   if (form) syncFormVisibility(form);
 });
@@ -6505,7 +6280,6 @@ document.addEventListener('submit', (e) => {
   e.preventDefault();
   if (form === 'minutes') setMinutes(Math.max(0, Math.round(Number(document.getElementById('minIn').value) || 0)));
   else if (form === 'commitment') saveCommitmentForm(e.target);
-  else if (form === 'notify-prefs') saveNotifyPrefs(e.target);
   else if (form === 'calendar-add') addFeed(e.target);
   else if (form === 'review') submitReview(e.target);
   else if (form === 'sync-join') joinSync(e.target);
@@ -6595,7 +6369,6 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     hiddenAt = Date.now();
     flush();
-    if (widgetTimer) pushWidget();
     if (outboundTimer) sendOutbound();
     if (state.sync.enabled && Object.keys(state.sync.dirty).length + Object.keys(state.sync.tombs).length) syncNow();
     return;
@@ -6651,7 +6424,6 @@ let reloadingForUpdate = false;
   setInterval(() => { if (document.visibilityState === 'visible') refreshBuddy(); }, BUDDY_POLL_MS);
   if (route.page === 'account' || !state.account) loadLoginConfig();
   setInterval(() => { if (document.visibilityState === 'visible') { syncAll({ quiet: true }); refreshApps(); } }, 5 * 60e3);
-  scheduleWidgetPush(1000);
   loadOutboundStatus();
   navigator.storage?.persist?.();
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

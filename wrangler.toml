@@ -15,9 +15,9 @@ binding = "DB"
 database_name = "commitments"
 database_id = "6b7c442c-a774-4dec-a005-7dad6de51fb2"
 
-# Sends reminders and the morning email when they're due (server/notify.mjs).
+# No scheduled jobs (an empty list removes the old every-minute one).
 [triggers]
-crons = ["* * * * *"]
+crons = []
 
 [observability]
 enabled = false

@@ -12,7 +12,7 @@
 <main>
   <a class="top" href="./"><img src="icons/icon-192.png" alt="">I Commit!</a>
   <h1>Privacy Policy</h1>
-  <p class="updated">Last updated 27 October 2026</p>
+  <p class="updated">Last updated 30 November 2026</p>
 
   <p>I Commit! is a personal commitment tracker made and run by Cathy Zhang. This page explains what
   the app stores, why, who else handles it, and how you can delete it. In short: your data is used only
@@ -31,14 +31,14 @@
     <tr><th>Data</th><th>Why</th></tr>
     <tr><td>Your Google account ID, email address and name</td><td>To know which account is yours when you sign in with Google</td></tr>
     <tr><td>A synced copy of your app data, filed under a hash of a random key</td><td>To keep your devices the same</td></tr>
-    <tr><td>A plan of your next 8 days: item names, dates and times, and which routines are ticked</td><td>To send reminders and the morning briefing while the app is closed</td></tr>
-    <tr><td>Your reminder settings, and the ID and name of the Telegram chat you connect</td><td>To send your reminders to that chat</td></tr>
     <tr><td>The items in your calendar link (timed one-offs, project meetings, application dates), if you make one</td><td>So Google Calendar, or another calendar app, can read the link</td></tr>
     <tr><td>Your Moodle security key, if you connect Moodle</td><td>To show your courses in Academics</td></tr>
-    <tr><td>A short summary of today's progress, if you turn on the phone widget</td><td>So the widget can show it</td></tr>
   </table></div>
   <p>Work Buddy, calendar sharing, Gallery projects and Academics choices are stored in a Supabase
   database. Its access rules let only you, and the people you choose to share with, see your rows.</p>
+
+  <p>Notifications from the iPhone and Mac apps are worked out and kept on your device. Nothing extra is
+  sent to the server for them.</p>
 
   <h2>Google user data</h2>
   <p>The app uses Google only to sign you in. It asks for your Google account ID, email address and
@@ -58,8 +58,6 @@
     <li><b>Cloudflare:</b> hosts the app and its database.</li>
     <li><b>Supabase:</b> hosts the Work Buddy, sharing, Gallery and Academics database.</li>
     <li><b>Google:</b> sign-in, and Google Calendar reads your calendar link if you add it there.</li>
-    <li><b>Telegram:</b> delivers your reminders, if you connect it. Telegram sees the reminder text,
-      like any message, under its own <a href="https://telegram.org/privacy">privacy policy</a>.</li>
     <li><b>Moodle (LSE):</b> only if you connect it; the app only reads your courses.</li>
     <li><b>Notion:</b> the Applications tab reads one application tracker that the app's owner set up.</li>
   </ul>
@@ -70,13 +68,10 @@
 
   <h2>How long data is kept, and how to delete it</h2>
   <ul>
-    <li><b>Telegram:</b> in the app, open ⋯ → Reminders &amp; Google Calendar → Disconnect, or send the
-      bot <code>/stop</code>. Blocking the bot also disconnects it.</li>
     <li><b>Calendar link:</b> "Stop sharing" on the same page deletes the link and its items; "Make a new
       link" stops the old one. Remove the I Commit! calendar from Google Calendar too.</li>
     <li><b>Synced data:</b> "Delete the synced copy" removes it from the server. Deleted items are
       remembered as deleted for up to 180 days, so a device that was offline doesn't bring them back.</li>
-    <li><b>Reminder records:</b> the list of reminders already sent is kept for 3 days.</li>
     <li><b>Everything else:</b> to delete your whole account and all its data, ask on the
       <a href="https://github.com/cathyzmj/I-commit/issues">project's GitHub page</a>. It will be deleted
       within 30 days.</li>

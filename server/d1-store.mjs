@@ -1,5 +1,5 @@
 // A small key-value store on Cloudflare D1 (SQLite), with the same interface the handlers use:
-//   get / set / delete                      plain values (widget summaries)
+//   get / set / delete                      plain values (plain values)
 //   getWithMetadata / setJSON(onlyIfMatch | onlyIfNew)   JSON with an ETag for conditional writes (sync)
 //   list(prefix)                            every JSON value whose key starts with prefix (reminders)
 // Every value lives in one table, separated by `store` name. Schema: server/schema.sql.

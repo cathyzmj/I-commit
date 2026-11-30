@@ -11,10 +11,21 @@
 // Requests other than the .ics carry "Authorization: Bearer <data key>" of a signed-in account.
 // Records, in the feed store: feed:<account> { token, tz, events, updatedAt }, tok:<token> { sub }.
 import { accountOf } from './account.mjs';
-import { zonedTime, validTz } from './notify.mjs';
 
 const json = (status, body) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 const SOURCES = ['task', 'meet', 'app'];
+const validTz = (tz) => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return typeof tz === 'string' && tz.length <= 64; } catch { return false; } };
+// ---- time zones: "2026-10-25" "07:30" in Europe/London -> epoch ms
+function tzOffset(ms, tz) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(ms));
+  const g = (type) => Number(parts.find((x) => x.type === type).value);
+  return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - Math.floor(ms / 1000) * 1000;
+}
+function zonedTime(date, time, tz) {
+  const guess = Date.parse(`${date}T${time}:00Z`);
+  const first = guess - tzOffset(guess, tz);
+  return guess - tzOffset(first, tz);
+}
 const KEY_RE = /^[a-z]:[A-Za-z0-9_.:-]{1,120}$/, DATE_RE = /^\d{4}-\d{2}-\d{2}$/, TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const MAX_EVENTS = 2000, KEEP_DAYS = 180, MAX_BYTES = 1024 * 1024;
