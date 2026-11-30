@@ -28,4 +28,5 @@ web app at `APP_HOST`, keeps an offline copy, opens Google sign-in in a Safari s
 - To try a copy running on this Mac, add the launch argument `-home http://localhost:8766/` (debug builds only).
 - A real phone or TestFlight needs the team ID of a paid Apple Developer account in `Local.xcconfig`.
 
-Not built yet: the app's own notifications.
+Notifications: the page works out the next reminders and the app schedules them on the device
+(`Notify/Reminders.swift`). Turn them on under Reminders inside the app.

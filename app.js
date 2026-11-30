@@ -3403,6 +3403,85 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
+// ---------- Reminders from the iPhone and Mac apps ----------
+// Inside the apps (version 1.1 on), this page works out the next reminders from the same plan Telegram
+// gets, and the app schedules them on the device. They reflect what this device last saw: a tick made
+// elsewhere counts once the app has been opened and synced. Settings are kept per device.
+const nativeBridge = () => (/(ICommitApp|CommitmentsMac)\/(1\.[1-9]|[2-9])/.test(navigator.userAgent) && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.native) || null;
+const deviceName = () => (/CommitmentsMac/.test(navigator.userAgent) ? 'Mac' : 'iPhone');
+const DEVICE_REMINDERS = { on: false, timed: true, lead: 10, deadlines: true, deadlineTime: '09:00', routines: true, nudgeTime: '20:00', summary: true, summaryTime: '07:30' };
+const REMINDER_MAX = 60; // iOS keeps at most 64 waiting
+let notifyAllowed = null; // what the device says: true, false, or null (not asked or not known)
+function deviceReminders() {
+  try { return { ...DEVICE_REMINDERS, ...JSON.parse(localStorage.getItem('deviceReminders') || '{}') }; } catch { return { ...DEVICE_REMINDERS }; }
+}
+// The reminders still to come, soonest first: { id, at (ms), title, body, page }.
+function reminderList(plan, p, now = Date.now()) {
+  const out = [];
+  const at = (date, time) => new Date(`${date}T${time}:00`).getTime();
+  const names = (all, n = 4) => (all.length > n ? `${all.slice(0, n).join(', ')} and ${all.length - n} more` : all.join(', '));
+  const dayLabel = (iso) => fmtDay(parseISO(iso), { weekday: 'short', day: 'numeric', month: 'short' });
+  if (p.timed) for (const x of plan.timed) {
+    out.push({ id: `t:${x.key}:${x.date}T${x.time}`, at: at(x.date, x.time) - p.lead * 60e3, title: x.title,
+      body: [p.lead ? `In ${p.lead} min` : 'Now', x.time, x.where].filter(Boolean).join(' · '), page: 'plan' });
+  }
+  if (p.deadlines) for (const x of plan.deadlines) {
+    out.push({ id: `d:${x.key}:${x.date}`, at: at(addDaysISO(x.date, -1), p.deadlineTime), title: `Tomorrow: ${x.title}`, body: dayLabel(x.date), page: 'apps' });
+  }
+  for (const d of plan.days) {
+    const open = d.routines.filter((r) => !r.done).map((r) => r.t);
+    if (p.routines && open.length) {
+      out.push({ id: `r:${d.date}`, at: at(d.date, p.nudgeTime), title: `${open.length} routine${open.length === 1 ? '' : 's'} still to tick`, body: names(open), page: 'plan' });
+    }
+    if (p.summary) {
+      const timed = [...d.schedule, ...d.meetings, ...d.tasks.filter((x) => x.time)].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
+      const lines = [
+        timed.length ? names(timed.map((x) => `${x.time ? `${x.time} ` : ''}${x.t}`), 3) : '',
+        names(d.tasks.filter((x) => !x.time && !x.done).map((x) => x.t), 3),
+        d.routines.length ? `${d.routines.length} routine${d.routines.length === 1 ? '' : 's'}` : '',
+        names(d.apps.map((x) => x.t), 2),
+      ].filter(Boolean);
+      out.push({ id: `s:${d.date}`, at: at(d.date, p.summaryTime), title: dayLabel(d.date), body: lines.join('\n') || 'Nothing planned. Enjoy the day.', page: 'plan' });
+    }
+  }
+  return out.filter((x) => x.at > now).sort((a, b) => a.at - b.at).slice(0, REMINDER_MAX);
+}
+let sentReminders = '';
+function pushDeviceReminders() {
+  const bridge = nativeBridge();
+  if (!bridge || !state) return;
+  const p = deviceReminders();
+  const json = JSON.stringify({ on: p.on, items: p.on ? reminderList(planForReminders(), p) : [] });
+  if (json === sentReminders) return;
+  sentReminders = json;
+  bridge.postMessage({ type: 'reminders', json });
+}
+// The app answers here after asking for, or checking, permission to notify.
+function nativeNotifyResult(allowed) {
+  notifyAllowed = !!allowed;
+  sentReminders = '';
+  pushDeviceReminders();
+  if (route.page === 'notify' && !typing()) render();
+}
+if (nativeBridge()) {
+  setInterval(pushDeviceReminders, 15e3);
+  document.addEventListener('visibilitychange', () => { pushDeviceReminders(); if (document.visibilityState === 'visible') nativeBridge().postMessage({ type: 'reminders-status' }); });
+  setTimeout(() => { nativeBridge().postMessage({ type: 'reminders-status' }); }, 1500);
+}
+function saveDeviceReminders(form) {
+  const before = deviceReminders(), p = { ...before };
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    if (el.type === 'checkbox') p[el.name] = el.checked;
+    else if (el.name === 'lead') p.lead = Number(el.value);
+    else if (el.value) p[el.name] = el.value;
+  }
+  try { localStorage.setItem('deviceReminders', JSON.stringify(p)); } catch {}
+  if (p.on && !before.on) nativeBridge().postMessage({ type: 'reminders-ask' });
+  pushDeviceReminders();
+  render();
+}
+
 // What the server needs to know about the next 8 days.
 function planForReminders() {
   const today = todayISO(), days = [], timed = [], deadlines = [];
@@ -3589,9 +3668,34 @@ async function feedAction(act) {
 // Google Calendar's own "add this calendar" page, for a calendar link (webcal:).
 const googleSubscribeUrl = (url) => `https://calendar.google.com/calendar/render?cid=${encodeURIComponent(url.replace(/^https:/, 'webcal:'))}`;
 
+// The choices of what to be reminded about, shared by the device card and Telegram's.
+function reminderChoices(p) {
+  const sel = (name, opts, cur) => `<select name="${name}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const time = (name, v) => `<input type="time" name="${name}" value="${escapeHtml(v || '')}" required>`;
+  return `<label class="toggle-row"><input type="checkbox" name="timed" ${p.timed ? 'checked' : ''}><span>Before a timed task or meeting<small>A reminder before anything with a start time.</small></span></label>
+      <label class="f pad">How long before ${sel('lead', [[0, 'At the start'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours']], p.lead)}</label>
+      <label class="toggle-row"><input type="checkbox" name="deadlines" ${p.deadlines ? 'checked' : ''}><span>Application deadlines<small>The day before an application closes or a next step is due.</small></span></label>
+      <label class="f pad">At ${time('deadlineTime', p.deadlineTime)}</label>
+      <label class="toggle-row"><input type="checkbox" name="routines" ${p.routines ? 'checked' : ''}><span>Routines not ticked<small>In the evening, listing the day's routines you haven't ticked yet.</small></span></label>
+      <label class="f pad">At ${time('nudgeTime', p.nudgeTime)}</label>
+      <label class="toggle-row"><input type="checkbox" name="summary" ${p.summary ? 'checked' : ''}><span>Morning briefing<small>The day's timeline, to-dos, routines and application dates.</small></span></label>
+      <label class="f pad">At ${time('summaryTime', p.summaryTime)}</label>`;
+}
+function deviceRemindersHtml() {
+  if (!nativeBridge()) return '';
+  const p = deviceReminders(), name = deviceName();
+  return `<form class="card" data-form="device-reminders" data-section="On this ${name}">
+      <div class="card-head"><h2>On this ${name}</h2></div>
+      <label class="toggle-row"><input type="checkbox" name="on" ${p.on ? 'checked' : ''}><span>Notifications from I Commit!<small>They arrive even when the app is closed. Open it at least once a week to keep them coming.</small></span></label>
+      ${p.on && notifyAllowed === false ? `<p class="small pad err">Notifications are switched off for I Commit! in your ${name}’s settings. Allow them there, then come back.</p>` : ''}
+      ${p.on ? `${reminderChoices(p)}
+      <div class="btn-row"><button class="btn" type="button" data-act="device-test">Send a test</button></div>` : ''}
+    </form>`;
+}
 function notifyPageHtml() {
   const back = '<button class="icon-btn" data-act="back" aria-label="Back">‹</button>';
-  const head = `<header class="top">${topBar({ left: back, label: 'Telegram · Google Calendar', title: 'Reminders' })}</header>`;
+  const head = `<header class="top">${topBar({ left: back, label: nativeBridge() ? 'Notifications · Google Calendar' : 'Telegram · Google Calendar', title: 'Reminders' })}</header>`
+    + deviceRemindersHtml();
   if (!state.account) {
     return head + `<section class="card banner-card"><b>Sign in with Google first</b>
       <p class="small">Reminders and the calendar link belong to your account, so they work from any device.</p>
@@ -3610,8 +3714,6 @@ function notifyPageHtml() {
         <div class="btn-row"><button class="btn" data-act="tg-connect">Open Telegram again</button><button class="btn" data-act="tg-cancel">Cancel</button></div>`
     : `${n.error ? `<p class="small pad err">⚠️ ${escapeHtml(n.error)}</p>` : ''}<button class="btn primary full" data-act="tg-connect">Connect Telegram</button>
         <p class="help pad">Opens <b>@${escapeHtml(n.bot || '…')}</b> in Telegram. Press <b>Start</b> there and you’re done.</p>`;
-  const sel = (name, opts, cur) => `<select name="${name}">${opts.map(([v, l]) => `<option value="${v}" ${String(v) === String(cur) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
-  const time = (name, v) => `<input type="time" name="${name}" value="${escapeHtml(v || '')}" required>`;
   const feedCard = !f.url ? `<p class="small pad muted">Makes a private calendar link with your timed one-offs, project meetings and application dates. Add it to Google Calendar once, and it follows your changes here.</p>
       <button class="btn primary full" data-act="feed-make">Make calendar link</button>`
     : `<label class="f pad">Your private calendar link<input id="feedUrl" readonly value="${escapeHtml(f.url)}" onclick="this.select()"></label>
@@ -3631,14 +3733,7 @@ function notifyPageHtml() {
     </section>
     <form class="card" data-form="notify-prefs" data-section="What to send">
       <div class="card-head"><h2>What to send</h2></div>
-      <label class="toggle-row"><input type="checkbox" name="timed" ${p.timed ? 'checked' : ''}><span>Before a timed task or meeting<small>A message before anything with a start time.</small></span></label>
-      <label class="f pad">How long before ${sel('lead', [[0, 'At the start'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours']], p.lead)}</label>
-      <label class="toggle-row"><input type="checkbox" name="deadlines" ${p.deadlines ? 'checked' : ''}><span>Application deadlines<small>The day before an application closes or a next step is due.</small></span></label>
-      <label class="f pad">At ${time('deadlineTime', p.deadlineTime)}</label>
-      <label class="toggle-row"><input type="checkbox" name="routines" ${p.routines ? 'checked' : ''}><span>Routines not ticked<small>In the evening, listing the day's routines you haven't ticked yet.</small></span></label>
-      <label class="f pad">At ${time('nudgeTime', p.nudgeTime)}</label>
-      <label class="toggle-row"><input type="checkbox" name="summary" ${p.summary ? 'checked' : ''}><span>Morning briefing<small>The day's timeline, to-dos, routines and application dates.</small></span></label>
-      <label class="f pad">At ${time('summaryTime', p.summaryTime)}</label>
+      ${reminderChoices(p)}
       ${n.telegram ? '<div class="btn-row"><button class="btn" type="button" data-act="notify-test-summary">Send today’s briefing now</button></div>' : ''}
       <p class="help pad">Times are this device's time zone. Changes save by themselves.</p>
     </form>
@@ -6066,7 +6161,7 @@ function openMenu() {
     <div class="menu">
       <a class="btn" href="#/account">${state.account ? `Account · ${escapeHtml(state.account.email)}` : 'Sign in with Google'}</a>
       <a class="btn" href="#/calendar">Calendars</a>
-      <a class="btn" href="#/reminders">Reminders &amp; Google Calendar</a>
+      <a class="btn" href="#/reminders">${nativeBridge() ? 'Notifications' : 'Reminders'} &amp; Google Calendar</a>
       <a class="btn" href="#/widget">Phone widget</a>
       <a class="btn" href="#/puzzle">Jigsaw</a>
       ${LEGAL_LINKS}
@@ -6208,6 +6303,7 @@ document.addEventListener('click', (e) => {
     case 'google-signin': startGoogleSignIn(); break;
     case 'google-cancel': stopGoogleWait(); render(); break;
     case 'notify-retry': outboundAsked = false; render(); break;
+    case 'device-test': if (nativeBridge()) { nativeBridge().postMessage({ type: 'reminders-test' }); toast('A test arrives in a few seconds'); } break;
     case 'tg-connect': telegramConnect(); break;
     case 'tg-cancel': tgWaitStop(); render(); break;
     case 'tg-disconnect': telegramDisconnect(); break;
@@ -6396,6 +6492,7 @@ document.addEventListener('change', (e) => {
     if (e.target.name.startsWith('link:')) { const id = e.target.name.slice(5); if (e.target.value) prefs.links[id] = e.target.value; else delete prefs.links[id]; } else prefs.commitmentId = e.target.value || null;
     state.buddy = prefs; buddyAutoDate = null; save(); render(); return;
   }
+  if (e.target.closest('form[data-form="device-reminders"]')) { saveDeviceReminders(e.target.form); return; }
   if (e.target.closest('form[data-form="notify-prefs"]')) { saveNotifyPrefs(e.target.form); return; }
   const form = e.target.closest('form[data-form="commitment"]');
   if (form) syncFormVisibility(form);

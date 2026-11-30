@@ -1349,3 +1349,7 @@ details.wstudy-c > summary small { white-space: nowrap; }
 
 /* iPhones zoom the page when a focused box has text under 16px */
 @media (pointer: coarse) { input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea { font-size: 16px !important; } }
+
+/* iPhones give time and date boxes their own width, which ran off the card */
+input[type="time"], input[type="date"] { box-sizing: border-box; min-width: 0; max-width: 100%; }
+@supports (-webkit-touch-callout: none) { input[type="time"], input[type="date"] { -webkit-appearance: none; appearance: none; width: 100%; min-height: 44px; } }

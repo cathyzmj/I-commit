@@ -4,6 +4,8 @@ import SwiftUI
 struct ICommitApp: App {
     @StateObject private var web = WebController()
 
+    init() { _ = Reminders.shared } // ready before launch finishes, so a tapped notification is received
+
     var body: some Scene {
         WindowGroup {
             WebContainer(controller: web)

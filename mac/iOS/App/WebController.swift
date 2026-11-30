@@ -18,6 +18,7 @@ final class WebController: NSObject, ObservableObject {
     }()
     let webView: WKWebView
     private weak var signInSheet: SFSafariViewController?
+    private var pageToOpen: String? // asked for while the web app was still loading
 
     /// Injected into the page: send the widget summary whenever the app's data changes, and say when a
     /// sign-in has finished so the Safari sheet can close itself.
@@ -49,7 +50,7 @@ final class WebController: NSObject, ObservableObject {
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        config.applicationNameForUserAgent = "ICommitApp/1.0"
+        config.applicationNameForUserAgent = "ICommitApp/1.1"
         // Needed for the offline copy (service worker); see WKAppBoundDomains in Info.plist.
         config.limitsNavigationsToAppBoundDomains = Self.home.scheme == "https"
         config.allowsInlineMediaPlayback = true
@@ -66,13 +67,19 @@ final class WebController: NSObject, ObservableObject {
         webView.isOpaque = false
         webView.backgroundColor = .clear
         webView.load(URLRequest(url: Self.home))
+        Reminders.shared.openPage = { [weak self] page in self?.go(page) } // tapping a notification
+    }
+
+    func go(_ page: String) {
+        let safe = page.filter { $0.isLetter }
+        let script = "location.hash = '#/\(safe.isEmpty ? "plan" : safe)'"
+        if webView.isLoading { pageToOpen = script } else { webView.evaluateJavaScript(script) }
     }
 
     /// commitments://plan, commitments://today, commitments://cal …
     func open(_ url: URL) {
         guard url.scheme == "commitments" else { return }
-        let page = (url.host ?? "plan").filter { $0.isLetter }
-        webView.evaluateJavaScript("location.hash = '#/\(page.isEmpty ? "plan" : page)'")
+        go(url.host ?? "plan")
     }
 
     /// Google refuses to sign in inside a web view, so it opens in Safari's own sheet; the page keeps
@@ -100,6 +107,16 @@ final class WebController: NSObject, ObservableObject {
             guard let json = body["json"] as? String, let data = json.data(using: .utf8) else { return }
             if let error = SnapshotStore.save(data) { NSLog("I Commit: couldn't save widget data: \(error)") }
             WidgetCenter.shared.reloadAllTimelines()
+        case "reminders":
+            if let json = body["json"] as? String, let data = json.data(using: .utf8) { Reminders.shared.schedule(data) }
+        case "reminders-ask", "reminders-status":
+            let ask = body["type"] as? String == "reminders-ask"
+            Task { @MainActor in
+                guard let allowed = await Reminders.shared.permission(ask: ask) else { return }
+                _ = try? await webView.evaluateJavaScript("typeof nativeNotifyResult === 'function' && nativeNotifyResult(\(allowed))")
+            }
+        case "reminders-test":
+            Reminders.shared.test()
         case "signedin":
             signInSheet?.dismiss(animated: true)
         default:
@@ -133,6 +150,10 @@ extension WebController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         if (error as NSError).code != NSURLErrorCancelled { showOffline() }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let script = pageToOpen { pageToOpen = nil; webView.evaluateJavaScript(script) }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }

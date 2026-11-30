@@ -38,7 +38,7 @@ final class WebController: NSObject, ObservableObject {
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        config.applicationNameForUserAgent = "CommitmentsMac/1.0"
+        config.applicationNameForUserAgent = "CommitmentsMac/1.1"
         let content = WKUserContentController()
         content.addUserScript(WKUserScript(source: Self.bridgeScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController = content
@@ -49,6 +49,7 @@ final class WebController: NSObject, ObservableObject {
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         webView.load(URLRequest(url: URL(string: "#/plan", relativeTo: Self.home)!))
+        Reminders.shared.openPage = { [weak self] page in self?.go(page); NSApp.activate() }
     }
 
     /// commitments://today, commitments://week, commitments://cal, commitments://commitments
@@ -74,6 +75,16 @@ final class WebController: NSObject, ObservableObject {
             guard let json = body["json"] as? String, let data = json.data(using: .utf8) else { return }
             if let error = SnapshotStore.save(data) { NSLog("Commitments: couldn't save widget data: \(error)") }
             WidgetCenter.shared.reloadAllTimelines()
+        case "reminders":
+            if let json = body["json"] as? String, let data = json.data(using: .utf8) { Reminders.shared.schedule(data) }
+        case "reminders-ask", "reminders-status":
+            let ask = body["type"] as? String == "reminders-ask"
+            Task { @MainActor in
+                guard let allowed = await Reminders.shared.permission(ask: ask) else { return }
+                _ = try? await webView.evaluateJavaScript("typeof nativeNotifyResult === 'function' && nativeNotifyResult(\(allowed))")
+            }
+        case "reminders-test":
+            Reminders.shared.test()
         default:
             break
         }
