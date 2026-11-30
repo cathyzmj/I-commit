@@ -1431,8 +1431,9 @@ async function refreshBuddy() {
           days: Object.fromEntries(days.data.filter((d) => d.user_id === m.user_id).map((d) => [d.day, { d: 1, n: d.note, at: d.done_at }])),
         })),
       };
+      await loadFive(buddyView);
       await loadPactTasks(buddyView);
-      subscribeBuddy(pactId, !!buddyView.tasks);
+      subscribeBuddy(pactId, !!buddyView.tasks, !!buddyView.five);
     }
     buddyError = null;
     if (projects === null) loadProjects();
@@ -1447,8 +1448,8 @@ async function refreshBuddy() {
 // Live updates: a buddy's tick, someone joining or a new invite shows up straight away.
 let rtChannel = null, rtKey = null, refreshTimer = null;
 const refreshSoon = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshBuddy, 400); };
-function subscribeBuddy(pactId, withTasks) {
-  const key = `${pactId}${withTasks ? ':tasks' : ''}`;
+function subscribeBuddy(pactId, withTasks, withFive) {
+  const key = `${pactId}${withTasks ? ':tasks' : ''}${withFive ? ':five' : ''}`;
   if (rtKey === key || !sb) return;
   unsubscribeBuddy();
   rtKey = key;
@@ -1459,6 +1460,7 @@ function subscribeBuddy(pactId, withTasks) {
     .on('postgres_changes', { event: '*', schema: 'public', table: 'pact_invites' }, refreshSoon)
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, () => { sharedCache.clear(); refreshSoon(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'calendar_links' }, () => { sharedCache.clear(); refreshSoon(); });
+  if (withFive) rtChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'pact_five', filter: f }, refreshSoon);
   if (withTasks) for (const table of ['pact_tasks', 'pact_task_ticks']) rtChannel.on('postgres_changes', { event: '*', schema: 'public', table, filter: f }, refreshSoon);
   rtChannel.subscribe();
 }
@@ -1598,6 +1600,12 @@ async function loadPactTasks(p) { // p.tasks stays null until supabase/tree.sql 
       await sb.from('pact_tasks').upsert(TREE_DEFAULT_TASKS.map((title) => ({ pact_id: p.id, title })), { onConflict: 'pact_id,title', ignoreDuplicates: true });
       t = await list();
     }
+    if (p.five) { // Five things is built into every tree: there for both of you
+      const have = t.data.find(isFiveTask);
+      if (!have) await sb.from('pact_tasks').upsert({ pact_id: p.id, title: 'Five things' }, { onConflict: 'pact_id,title', ignoreDuplicates: true });
+      else if (have.owner_id) await sb.from('pact_tasks').update({ owner_id: null }).eq('id', have.id);
+      if (!have || have.owner_id) t = await list();
+    }
     const k = await sb.from('pact_task_ticks').select('task_id, user_id').eq('pact_id', p.id).eq('day', day);
     if (t.error || k.error) return;
     const here = new Set(p.members.map((m) => m.id));
@@ -1667,6 +1675,7 @@ async function treeRemoveTask(id) {
   const p = buddyView;
   const t = p && p.tasks && p.tasks.find((x) => x.id === id);
   if (!t) return;
+  if (p.five && isFiveTask(t)) { toast('Five things is part of every tree'); return; }
   const rest = p.tasks.filter((x) => x.id !== id);
   const bare = p.members.find((m) => taskFor(t, m.id) && !rest.some((x) => taskFor(x, m.id)));
   if (bare) { toast(`${bare.me ? 'You' : bare.name} would have no task left, so the tree couldn’t grow. Add another first.`); return; }
@@ -1676,6 +1685,128 @@ async function treeRemoveTask(id) {
   if (error) { toast(sbErr(error)); return; }
   await refreshBuddy();
 }
+// ---------- Five things ----------
+// A short log built into Our Tree: write five things, and that ticks "Five things" for the day. The calendar
+// below it draws a fruit or flower in crayon for days everyone wrote, a sprout when only some did, and a
+// little tree on the day a tree finished growing. Needs supabase/five-things.sql.
+const isFiveTask = (t) => /^five things$/i.test(t.title.trim());
+let fiveSel = null;    // the day being read (null: today)
+let fiveMonth = null;  // the month shown, 'YYYY-MM' (null: this month)
+let fiveDraft = null;  // { key, things } what you've typed and not saved, kept while the page redraws
+const myFive = (p, day) => (sbUser && p.five && p.five.rows[day] && p.five.rows[day][sbUser.id]) || null;
+async function loadFive(p) { // p.five stays null until supabase/five-things.sql has been run
+  p.five = null;
+  try {
+    const who = await sb.rpc('five_days', { p: p.id });
+    if (who.error) return;
+    const days = new Map();
+    for (const r of who.data) days.set(r.day, (days.get(r.day) || new Set()).add(r.user_id));
+    p.five = { days, rows: {} };
+    await loadFiveRows(p, [...new Set([todayISO(), fiveSel || todayISO()])]);
+  } catch { /* offline */ }
+}
+// What the database lets you read for these days (your buddy's only once you've written).
+async function loadFiveRows(p, days) {
+  const r = await sb.from('pact_five').select('user_id, day, things').eq('pact_id', p.id).in('day', days);
+  if (r.error) return;
+  for (const d of days) p.five.rows[d] = {};
+  for (const x of r.data) p.five.rows[x.day][x.user_id] = x.things;
+}
+async function openFiveDay(day) {
+  const p = buddyView;
+  if (!p || !p.five) return;
+  fiveSel = day === todayISO() ? null : day;
+  if (!p.five.rows[day]) await loadFiveRows(p, [day]);
+  render();
+}
+async function saveFive(form) {
+  const p = buddyView;
+  if (!p || !p.five || !sbUser) return;
+  const things = [...form.querySelectorAll('input')].map((i) => i.value.trim().slice(0, 140));
+  if (things.some((t) => !t)) { toast('Write all five first'); return; }
+  const day = todayISO();
+  const { error } = await sb.from('pact_five').upsert({ pact_id: p.id, user_id: sbUser.id, day, things, updated_at: new Date().toISOString() }, { onConflict: 'pact_id,user_id,day' });
+  if (error) { toast(sbErr(error)); return; }
+  fiveDraft = null; fiveSel = null; fiveMonth = null;
+  document.activeElement.blur();
+  toast('Five things saved');
+  await refreshBuddy(); // buddyAutoTick() then ticks the task for you
+}
+function goToFive() {
+  const card = document.getElementById('fiveCard');
+  if (!card) return;
+  card.scrollIntoView({ block: 'center' });
+  const empty = [...card.querySelectorAll('input')].find((i) => !i.value);
+  if (empty) empty.focus({ preventScroll: true });
+}
+function fiveFormHtml(p, others) {
+  if (!p.five) return p.tasks ? '<section class="gd-card"><div class="card-head"><h2>Five things</h2></div><p class="small muted">To write your five things here, run <b>supabase/five-things.sql</b> once in Supabase.</p></section>' : '';
+  const day = todayISO(), saved = myFive(p, day), key = `${p.id}:${day}`;
+  const values = fiveDraft && fiveDraft.key === key ? fiveDraft.things : saved || ['', '', '', '', ''];
+  const wrote = p.five.days.get(day) || new Set();
+  const theirs = others.map((m) => (wrote.has(m.id)
+    ? (saved ? `${escapeHtml(m.name)}’s five are below the calendar.` : `${escapeHtml(m.name)} has written theirs. Save yours to read it.`)
+    : `${escapeHtml(m.name)} hasn’t written yet.`)).join(' ');
+  return `<section class="gd-card five" id="fiveCard" data-section="Five things">
+    <div class="card-head"><h2 class="hand">Five things</h2><span class="hint">${fmtDay(parseISO(day), { weekday: 'short', day: 'numeric', month: 'short' })}</span></div>
+    <form data-form="five">
+      <ol class="five-lines">${values.map((v, i) => `<li><b aria-hidden="true">${i + 1}</b><input name="t${i}" maxlength="140" value="${escapeHtml(v)}" aria-label="Thing ${i + 1}" ${i === 0 ? 'placeholder="Something from today"' : ''}></li>`).join('')}</ol>
+      <button class="btn primary full" type="submit">${saved ? 'Save changes' : 'Save my five'}</button>
+    </form>
+    ${theirs ? `<p class="five-theirs">${theirs}</p>` : ''}
+  </section>`;
+}
+// What the calendar draws on a day.
+function fiveMark(p, day, grown) {
+  if (grown.has(day)) return 'tree';
+  const wrote = p.five.days.get(day);
+  if (!wrote) return '';
+  const here = p.members.filter((m) => !m.joined || m.joined <= day);
+  return here.every((m) => wrote.has(m.id)) ? 'both' : 'sprout';
+}
+function fiveCalendarHtml(p, others, yard) {
+  if (!p.five) return '';
+  const today = todayISO(), month = fiveMonth || today.slice(0, 7), first = `${month}-01`;
+  const sel = fiveSel || today;
+  const grown = new Set(yard.filter((t) => t.state === 'fruit').map((t) => t.ended));
+  const months = [TREE_EPOCH.slice(0, 7), ...[...p.five.days.keys()].map((d) => d.slice(0, 7))].sort();
+  const prev = addDaysISO(first, -1).slice(0, 7), next = addDaysISO(first, 32).slice(0, 7);
+  const count = Number(addDaysISO(`${next}-01`, -1).slice(8));
+  const cells = Array.from({ length: count }, (_, i) => {
+    const day = `${month}-${String(i + 1).padStart(2, '0')}`, mark = day <= today ? fiveMark(p, day, grown) : '';
+    const says = { tree: 'a tree finished growing', both: others.length ? 'all of you wrote' : 'written', sprout: 'some of you wrote' }[mark] || 'nothing written';
+    return `<button type="button" class="five-day ${day === today ? 'today' : ''} ${day === sel ? 'sel' : ''}" data-act="five-day" data-day="${day}" ${day > today ? 'disabled' : ''}
+      aria-label="${fmtShort(day)}: ${says}" aria-pressed="${day === sel}"><span>${i + 1}</span><canvas data-crayon="${mark === 'both' ? 'pick' : mark}" data-seed="${p.id}${day}" ${day === today ? 'data-ring="1"' : ''}></canvas></button>`;
+  }).join('');
+  const name = fmtDay(parseISO(first), { month: 'long', ...(month.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {}) });
+  const rows = p.five.rows[sel] || {}, wrote = p.five.days.get(sel) || new Set();
+  const list = (things) => `<ol>${things.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ol>`;
+  const read = [p.members.find((m) => m.me), ...others].filter(Boolean).map((m) => `<h3>${m.me ? 'You' : escapeHtml(m.name)}</h3>${rows[m.id] ? list(rows[m.id])
+    : `<p>${wrote.has(m.id) && !m.me ? 'Written. Save yours to read it.' : 'Nothing written.'}</p>`}`).join('');
+  return `<section class="gd-card five-cal" data-section="Calendar">
+      <div class="five-month">
+        <button type="button" data-act="five-month" data-month="${prev}" aria-label="Previous month" ${prev < months[0] ? 'disabled' : ''}>‹</button>
+        <h2 class="hand">${name}</h2>
+        <button type="button" data-act="five-month" data-month="${next}" aria-label="Next month" ${next > today.slice(0, 7) ? 'disabled' : ''}>›</button>
+      </div>
+      <canvas class="five-under" data-underline aria-hidden="true"></canvas>
+      <div class="five-grid">${DAY_NAMES.map((d) => `<div class="five-dow" aria-hidden="true">${d[0]}</div>`).join('')}${'<div></div>'.repeat(dayIndexOf(first))}${cells}</div>
+      <div class="five-key">${[['apple', others.length ? 'All of you' : 'Written'], ['sprout', 'Some of you'], ['tree', 'Tree grown']].map(([k, l]) => `<div><canvas data-crayon="${k}" data-seed="key" aria-hidden="true"></canvas>${l}</div>`).join('')}</div>
+    </section>
+    <section class="gd-card five-read" data-section="Read" aria-live="polite">
+      <div class="card-head"><h2 class="hand">${fmtDay(parseISO(sel), { day: 'numeric', month: 'long' })}</h2><span class="hint">tap a day to read it</span></div>
+      ${read}
+    </section>`;
+}
+function paintCrayons() {
+  if (!window.Crayon) return;
+  $app.querySelectorAll('canvas[data-crayon]').forEach((cv) => {
+    const kind = cv.dataset.crayon;
+    Crayon.paint(cv, kind === 'pick' ? Crayon.pick(cv.dataset.seed) : kind, cv.dataset.seed, !!cv.dataset.ring);
+  });
+  $app.querySelectorAll('canvas[data-underline]').forEach((cv) => Crayon.underline(cv));
+}
+
 // Done today on a routine of yours?
 function routineDoneToday(id) {
   const w = id && state.weeks[currentWeekKey()];
@@ -1696,7 +1827,11 @@ function buddyAutoTick() {
     else if (!done && has && buddyAutoDate === todayISO()) { buddyAutoDate = null; buddyTick(false); }
     return;
   }
+  const written = myFive(buddyView, todayISO()); // saved but not ticked yet (e.g. the tick didn't get through)
+  const fiveTask = written && myTasks(buddyView).find(isFiveTask);
+  if (fiveTask && buddyView.day === todayISO() && !myTicks(buddyView).has(fiveTask.id)) setTimeout(treeTick, 0, fiveTask.id, true);
   for (const t of myTasks(buddyView)) {
+    if (buddyView.five && isFiveTask(t)) continue; // ticked by writing them
     const done = routineDoneToday((prefs.links || {})[t.id]);
     if (done == null) continue;
     const key = `${todayISO()}:${t.id}`, has = myTicks(buddyView).has(t.id);
@@ -1913,7 +2048,7 @@ function gardenData() {
       const m = others.find((x) => x.id === t.owner_id);
       return m ? `<div class="g3-row theirs"><span class="gd-mark ${ticked(m, t.id) ? 'on' : ''}">${ticked(m, t.id) ? CHECK : ''}</span><span>${escapeHtml(t.title)}</span>${dot(ticked(m, t.id))}</div>` : '';
     }
-    return `<div class="g3-row"><button class="chk ${mine.has(t.id) ? 'on' : ''}" data-act="tree-tick" data-id="${t.id}" aria-pressed="${mine.has(t.id)}" aria-label="${escapeHtml(t.title)}">${mine.has(t.id) ? CHECK : ''}</button><span>${escapeHtml(t.title)}</span>
+    return `<div class="g3-row"><button class="chk ${mine.has(t.id) ? 'on' : ''}" data-act="${p.five && isFiveTask(t) && !mine.has(t.id) ? 'five-go' : 'tree-tick'}" data-id="${t.id}" aria-pressed="${mine.has(t.id)}" aria-label="${escapeHtml(t.title)}">${mine.has(t.id) ? CHECK : ''}</button><span>${escapeHtml(t.title)}</span>
         ${buddy && !t.owner_id ? `<span class="g3-state ${ticked(buddy, t.id) ? 'on' : ''}">${escapeHtml(name)} ${ticked(buddy, t.id) ? '✓' : '…'}</span>` : ''}</div>`;
   };
   const rows = p.tasks
@@ -1962,7 +2097,9 @@ function gardenTasksHtml(p, me, others) {
   const waiting = others.filter((m) => !m.days[today]);
   const mine = myTicks(p);
   const theirs = (m, id) => p.day === today && p.ticks[m.id] && p.ticks[m.id].has(id);
-  const del = (t) => `<button class="gd-x" data-act="tree-task-del" data-id="${t.id}" aria-label="Remove ${escapeHtml(t.title)}">×</button>`;
+  const del = (t) => (p.five && isFiveTask(t) ? '' : `<button class="gd-x" data-act="tree-task-del" data-id="${t.id}" aria-label="Remove ${escapeHtml(t.title)}">×</button>`);
+  // Five things is ticked by writing them, so its box takes you there.
+  const act = (t) => (p.five && isFiveTask(t) && !mine.has(t.id) ? 'five-go' : 'tree-tick');
   const row = (t) => {
     if (sbUser && !taskFor(t, sbUser.id)) {
       const m = others.find((x) => x.id === t.owner_id), done = m && theirs(m, t.id);
@@ -1971,7 +2108,7 @@ function gardenTasksHtml(p, me, others) {
     }
     const both = !t.owner_id;
     return `<div class="gd-task ${mine.has(t.id) ? 'done' : ''}">
-        <button class="chk ${mine.has(t.id) ? 'on' : ''}" data-act="tree-tick" data-id="${t.id}" aria-pressed="${mine.has(t.id)}" aria-label="${escapeHtml(t.title)}">${mine.has(t.id) ? CHECK : ''}</button>
+        <button class="chk ${mine.has(t.id) ? 'on' : ''}" data-act="${act(t)}" data-id="${t.id}" aria-pressed="${mine.has(t.id)}" aria-label="${escapeHtml(t.title)}">${mine.has(t.id) ? CHECK : ''}</button>
         <div class="bm-body"><b>${escapeHtml(t.title)}</b>${both ? `<span>${others.length ? others.map((m) => `<i class="gd-who ${theirs(m, t.id) ? 'on' : ''}">${escapeHtml(m.name)} ${theirs(m, t.id) ? '✓' : '…'}</i>`).join('') : 'Your buddy’s tick shows here'}</span>` : ''}</div>
         ${del(t)}</div>`;
   };
@@ -2040,13 +2177,15 @@ function buddyTabHtml() {
   const grown = cur.state === 'fruit';
   const labels = `<div class="gd-label" data-anchor="tree"><b>${cur.state === 'wilted' ? 'Wilting' : TREE_STAGES[cur.good]}</b><small>Day ${cur.good} of ${TREE_DAYS}</small></div>
     <div class="gd-label small" data-anchor="box"><b>${grown ? cur.fruit.name : 'Mystery fruit'}</b><small>${grown ? 'revealed' : '? ? ?'}</small></div>`;
-  const links = p.tasks ? myTasks(p).map((t) => `<label class="f">Tick “${escapeHtml(t.title)}” when I finish${routineSelect(`link:${t.id}`, (prefs.links || {})[t.id], 'Nothing, I’ll tick here')}</label>`).join('')
+  const links = p.tasks ? myTasks(p).filter((t) => !(p.five && isFiveTask(t))).map((t) => `<label class="f">Tick “${escapeHtml(t.title)}” when I finish${routineSelect(`link:${t.id}`, (prefs.links || {})[t.id], 'Nothing, I’ll tick here')}</label>`).join('')
     : `<label class="f">Tick me automatically when I finish${routineSelect('routine', prefs.commitmentId, 'Nothing, I’ll tick here')}</label>`;
   return wrap(head(escapeHtml(p.name), `<span class="gd-pill">${streak ? `🔥 ${streak}` : '🌱'}</span>${menuBtn}`) + invitesHtml(true) + `
     ${three ? '' : gardenScene('tree', labels)}
     <ol class="gd-steps" aria-label="Day ${cur.good} of ${TREE_DAYS}">${Array.from({ length: TREE_DAYS }, (_, i) => `<li class="${i < cur.good ? (cur.state === 'wilted' ? 'dry' : 'on') : ''}"><i></i><span>${['🌰', '🌱', '🌿', '🪴', '🌳', '🌸', '🍎'][i]}</span></li>`).join('')}</ol>
     <p class="gd-say ${cur.state}">${gardenSay(h)}${!others.length ? ` ${p.invited.length ? `Waiting for ${escapeHtml(p.invited.join(' & '))} to accept; until then your own days grow it.` : 'Invite your buddy below.'}` : ''}</p>
+    ${fiveFormHtml(p, others)}
     ${gardenTasksHtml(p, me, others)}
+    ${fiveCalendarHtml(p, others, h.yard)}
     ${gardenYardHtml(h.yard, three)}
     <details class="gd-card" data-section="Settings" ${others.length || p.invited.length ? '' : 'open'}>
       <summary><h2>Invite & settings</h2></summary>
@@ -2065,6 +2204,7 @@ function buddyTabHtml() {
 // The 3D pictures are painted after the page is on screen.
 function layoutGarden() {
   if (route.tab !== 'buddy') return;
+  paintCrayons();
   const slot = $app.querySelector('[data-garden-hero]');
   if (slot) {
     let ok = false;
@@ -6027,6 +6167,9 @@ document.addEventListener('click', (e) => {
     case 'buddy-leave': leavePact(); break;
     case 'tree-tick': if (buddyView) treeTick(btn.dataset.id, !myTicks(buddyView).has(btn.dataset.id)); break;
     case 'tree-task-del': treeRemoveTask(btn.dataset.id); break;
+    case 'five-go': goToFive(); break;
+    case 'five-day': openFiveDay(btn.dataset.day); break;
+    case 'five-month': fiveMonth = btn.dataset.month; render(); break;
     case 'project-delete': deleteProject(); break;
     case 'ref-delete': deleteRef(btn.dataset.id); break;
     case 'projects-retry': projects = null; render(); break;
@@ -6235,6 +6378,8 @@ function syncFormVisibility(form) {
   form.dataset.tbc = String(fd.get('tbc') === 'on');
 }
 document.addEventListener('input', (e) => {
+  const fiveForm = e.target.closest('form[data-form="five"]');
+  if (fiveForm && buddyView) { fiveDraft = { key: `${buddyView.id}:${todayISO()}`, things: [...fiveForm.querySelectorAll('input')].map((i) => i.value) }; return; }
   if (e.target.name === 'customColor') { pickCustomColor(e.target); return; }
   if ((e.target.name === 'starts' || e.target.name === 'ends') && e.target.form && e.target.form.dataset.form === 'project') {
     document.getElementById('projLength').textContent = projLengthLabel(e.target.form.starts.value, e.target.form.ends.value);
@@ -6286,6 +6431,7 @@ document.addEventListener('submit', (e) => {
   else if (form === 'followup') saveFollowup(e.target);
   else if (form === 'buddy-create') createPact(e.target);
   else if (form === 'tree-task') treeAddTask(e.target);
+  else if (form === 'five') saveFive(e.target);
   else if (form === 'project') saveProjectForm(e.target);
   else if (form === 'step') saveStep(e.target);
   else if (form === 'step-quick') quickStep(e.target);

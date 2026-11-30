@@ -33,7 +33,7 @@ body {
     var(--bg);
   background-attachment: fixed;
   color: var(--ink);
-  font: 15px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  font: 15px/1.35 Calibri, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
   padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   -webkit-tap-highlight-color: transparent;
 }
@@ -951,7 +951,7 @@ form[data-layout="weeks"] .only-months, form[data-layout="months"] .only-weeks, 
 .donut .dlabel.light { fill: #fff; }
 .donut .dcentre circle { fill: var(--card-solid); stroke: var(--line); stroke-width: 1; transition: fill .15s; }
 .donut .dcentre:hover circle, .donut .dcentre.on circle { fill: #fff8d6; stroke: #e6b800; stroke-width: 2; }
-.donut .dcentre text { text-anchor: middle; dominant-baseline: middle; fill: var(--ink); font-family: -apple-system, system-ui, sans-serif; pointer-events: none; }
+.donut .dcentre text { text-anchor: middle; dominant-baseline: middle; fill: var(--ink); font-family: Calibri, -apple-system, system-ui, sans-serif; pointer-events: none; }
 .donut .dc-l { font-size: 8.5px; font-weight: 650; fill: var(--muted) !important; letter-spacing: .04em; text-transform: uppercase; }
 .donut .dc-b { font-size: 21px; font-weight: 750; }
 .donut .dc-s { font-size: 7.5px; fill: var(--muted) !important; }
@@ -1211,7 +1211,7 @@ button.pz-chip { border: 0; cursor: pointer; font: inherit; font-size: 12px; fon
 
 /* ---------- Build a tree together: a quiet garden, cream cards, rounded type ---------- */
 body.gardening { background: linear-gradient(#c9d3c1, #dfe4d5 480px, #f6f3e8 900px) fixed; }
-.garden { --leaf: #6f8f55; --ink-g: #2e3d2f; --cream: #fffdf7; --lip: #e4dcc8; color: var(--ink-g); font-family: ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif; max-width: 760px; margin: 0 auto; }
+.garden { --leaf: #6f8f55; --ink-g: #2e3d2f; --cream: #fffdf7; --lip: #e4dcc8; color: var(--ink-g); font-family: Calibri, ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif; max-width: 760px; margin: 0 auto; }
 .gd-head { display: flex; align-items: center; gap: 10px; padding: 14px 2px 6px; }
 .gd-head > div { margin-right: auto; background: var(--cream); border-radius: 18px; padding: 8px 16px; box-shadow: 0 4px 0 var(--lip), 0 10px 18px -12px rgba(46, 61, 47, .5); }
 .gd-head small { display: block; font-size: 12px; font-weight: 700; color: var(--leaf); }
@@ -1274,7 +1274,7 @@ body.gardening { background: linear-gradient(#c9d3c1, #dfe4d5 480px, #f6f3e8 900
 /* ---------- the 3D garden ---------- */
 body.gardening { background: radial-gradient(130vmax 70vmax at 50% 32vh, #dce2d6 0%, #cbd4c6 55%, rgba(180, 192, 176, 0) 100%), linear-gradient(#bfcab9, #e4e7da 90vh, #f6f3e8 150vh) fixed; }
 .g3-slot { height: min(82vh, 760px); min-height: 460px; margin: 0 calc(-1 * max(12px, env(safe-area-inset-right))) 8px calc(-1 * max(12px, env(safe-area-inset-left))); }
-.g3 { position: relative; height: 100%; overflow: hidden; color: #2e3d2f; font-family: ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif; isolation: isolate; }
+.g3 { position: relative; height: 100%; overflow: hidden; color: #2e3d2f; font-family: Calibri, ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif; isolation: isolate; }
 .g3 canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
 .g3 canvas:active { cursor: grabbing; }
 .g3 button { font: inherit; color: inherit; cursor: pointer; }
@@ -1353,3 +1353,36 @@ details.wstudy-c > summary small { white-space: nowrap; }
 /* iPhones give time and date boxes their own width, which ran off the card */
 input[type="time"], input[type="date"] { box-sizing: border-box; min-width: 0; max-width: 100%; }
 @supports (-webkit-touch-callout: none) { input[type="time"], input[type="date"] { -webkit-appearance: none; appearance: none; width: 100%; min-height: 44px; } }
+
+/* ---- Five things and its crayon calendar (Our Tree) ---- */
+.garden { --crayon: #4c7a39; }
+.garden .hand { font-family: "Bradley Hand", "Chalkboard SE", "Segoe Print", "Comic Sans MS", cursive; font-weight: 700; }
+.gd-card h2.hand { font-size: 20px; }
+.five-lines { list-style: none; margin: 4px 0 10px; padding: 0; }
+.five-lines li { display: flex; align-items: center; gap: 10px; border-bottom: 2px dashed #e4dcc4; min-height: 44px; }
+.five-lines li:focus-within { border-bottom: 2px solid var(--crayon); }
+.five-lines b { font-family: "Bradley Hand", "Chalkboard SE", cursive; font-size: 18px; color: var(--crayon); width: 16px; text-align: center; }
+.five-lines input { flex: 1; min-width: 0; width: auto; border: 0; border-radius: 0; background: transparent; padding: 8px 0; font: inherit; font-size: 16px; color: inherit; box-shadow: none; }
+.five-theirs { margin: 8px 0 0; font-size: 13px; color: #525e4c; text-align: center; }
+.five-cal { background: #fdf8ea; }
+.five-month { display: flex; align-items: center; justify-content: space-between; }
+.five-cal .five-month h2 { margin: 0; font-size: 22px; color: var(--crayon); }
+.five-month button { border: 0; background: none; width: 40px; height: 40px; padding: 0; font-size: 22px; color: #525e4c; cursor: pointer; }
+.five-month button:disabled { opacity: .25; cursor: default; }
+.five-under { display: block; width: 150px; height: 10px; margin: -4px auto 8px; }
+.five-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); row-gap: 6px; max-width: 460px; margin: 0 auto; }
+.five-dow { text-align: center; font-family: "Bradley Hand", "Chalkboard SE", cursive; font-size: 13px; color: #525e4c; }
+.five-day { display: flex; flex-direction: column; align-items: center; gap: 1px; border: 0; background: none; border-radius: 10px; padding: 2px 0; color: inherit; cursor: pointer; }
+.five-day span { font-family: "Bradley Hand", "Chalkboard SE", cursive; font-size: 12.5px; color: #525e4c; }
+.five-day canvas { width: 40px; height: 40px; max-width: 100%; }
+.five-day.today span { color: inherit; font-weight: 700; }
+.five-day.sel { background: #fff; box-shadow: inset 0 0 0 2px #e4dcc4; }
+.five-day:disabled { opacity: .45; cursor: default; }
+.five-key { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px; margin-top: 10px; padding-top: 10px; border-top: 2px dashed #e4dcc4; font-size: 12px; color: #525e4c; }
+.five-key div { display: flex; align-items: center; gap: 4px; }
+.five-key canvas { width: 28px; height: 28px; }
+.five-read h3 { margin: 10px 0 2px; font-size: 13px; color: #4c6b38; }
+.five-read ol { margin: 0; padding-left: 20px; }
+.five-read li { padding: 2px 0; overflow-wrap: anywhere; }
+.five-read li::marker { color: var(--crayon); font-weight: 700; }
+.five-read p { margin: 2px 0 0; font-size: 13.5px; color: #525e4c; }
