@@ -1744,9 +1744,11 @@ function fiveFormHtml(p, others) {
   const day = todayISO(), saved = myFive(p, day), key = `${p.id}:${day}`;
   const values = fiveDraft && fiveDraft.key === key ? fiveDraft.things : saved || ['', '', '', '', ''];
   const wrote = p.five.days.get(day) || new Set();
-  const theirs = others.map((m) => (wrote.has(m.id)
-    ? (saved ? `${escapeHtml(m.name)}’s five are below the calendar.` : `${escapeHtml(m.name)} has written theirs. Save yours to read it.`)
-    : `${escapeHtml(m.name)} hasn’t written yet.`)).join(' ');
+  const theirs = others.map((m) => {
+    if ((p.five.rows[day] || {})[m.id]) return `${escapeHtml(m.name)}’s five are below the calendar.`;
+    // written but not readable: the database still hides them until the newer five-things.sql is run
+    return wrote.has(m.id) ? `${escapeHtml(m.name)} has written theirs. Save yours to read it.` : `${escapeHtml(m.name)} hasn’t written yet.`;
+  }).join(' ');
   return `<section class="gd-card five" id="fiveCard" data-section="Five things">
     <div class="card-head"><h2 class="hand">Five things</h2><span class="hint">${fmtDay(parseISO(day), { weekday: 'short', day: 'numeric', month: 'short' })}</span></div>
     <form data-form="five">

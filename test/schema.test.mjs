@@ -230,7 +230,7 @@ await fails('cathy', "insert into pact_tasks (pact_id, title, owner_id) values (
 await as('han', 'update pact_tasks set owner_id = null where id = $1', [hans]);
 await as('cathy', "insert into pact_task_ticks (task_id, pact_id, day) values ($1, $2, '2026-11-25')", [hans, grove]);
 await db.exec(fs.readFileSync(new URL('../supabase/tree.sql', import.meta.url), 'utf8')); // safe to run again
-// --- five things: yours to write; your buddy reads a day once they've written theirs
+// --- five things: yours to write, readable by your buddy as soon as they're saved
 await db.exec(fs.readFileSync(new URL('../supabase/five-things.sql', import.meta.url), 'utf8'));
 const today = (await db.query('select current_date::text as d')).rows[0].d;
 const five = "insert into pact_five (pact_id, day, things) values ($1, $2, array['a','b','c','d','e'])";
@@ -239,15 +239,16 @@ await fails('han', "insert into pact_five (pact_id, day, things) values ($1, $2,
 await fails('han', "insert into pact_five (pact_id, day, things) values ($1, $2, array['a','b'])", [grove, today], /check/);
 await fails('eve', five, [grove, today], /row-level security/);
 await fails('han', "insert into pact_five (pact_id, user_id, day, things) values ($1, $2, $3, array['a','b','c','d','e'])", [grove, ids.cathy, '2026-01-01'], /row-level security/);
-assert.equal((await as('han', 'select * from pact_five')).length, 0, 'hidden until Han writes');
-assert.equal((await as('han', 'select * from five_days($1)', [grove])).length, 1, 'but Han can see that something was written');
+assert.equal((await as('han', 'select * from pact_five')).length, 1, 'Han reads them straight away, before writing');
+assert.equal((await as('eve', 'select * from pact_five')).length, 0, 'outsiders read nothing');
+assert.equal((await as('han', 'select * from five_days($1)', [grove])).length, 1, 'the calendar knows who wrote');
 assert.equal((await as('eve', 'select * from five_days($1)', [grove])).length, 0, 'outsiders learn nothing');
 await as('han', five, [grove, today]);
-assert.equal((await as('han', 'select * from pact_five')).length, 2, 'visible once both have written');
+assert.equal((await as('han', 'select * from pact_five')).length, 2, 'both entries');
 await as('han', "update pact_five set things = array['z','b','c','d','e'] where user_id = $1", [ids.cathy]);
 assert.equal((await as('cathy', 'select things from pact_five where user_id = $1', [ids.cathy]))[0].things[0], 'a', 'nobody else can change yours');
 await as('cathy', five, [grove, '2026-01-02']);
-assert.equal((await as('han', 'select * from pact_five where day = $1', ['2026-01-02'])).length, 1, 'older days open up anyway');
+assert.equal((await as('han', 'select * from pact_five where day = $1', ['2026-01-02'])).length, 1, 'any day');
 await db.exec(fs.readFileSync(new URL('../supabase/five-things.sql', import.meta.url), 'utf8')); // safe to run again
 await as('han', 'select leave_pact($1)', [grove]);
 assert.equal((await as('cathy', 'select distinct user_id from pact_five')).length, 1, 'leaving removes your entries');

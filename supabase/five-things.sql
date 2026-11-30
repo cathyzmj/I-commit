@@ -1,8 +1,8 @@
 -- I Commit! database, part 8: "Five things" in Our Tree.
 -- Run once in Supabase → SQL Editor after tree.sql (safe to run again).
 --
--- pact_five: your five things for a day. Only you can write yours. Your buddy can read a day of yours once
---   they have written theirs for that day (or two days later), so nobody copies.
+-- pact_five: your five things for a day. Only you can write yours; everyone in your tree can read them
+--   as soon as they're saved.
 -- five_days(): who wrote on which day (never what), for the calendar.
 
 create or replace function public.five_ok(t text[]) returns boolean language sql immutable as $$
@@ -18,10 +18,6 @@ create table if not exists public.pact_five (
   primary key (pact_id, user_id, day)
 );
 
-create or replace function public.wrote_five(p uuid, d date) returns boolean
-language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.pact_five where pact_id = p and day = d and user_id = auth.uid()) $$;
-
 create or replace function public.five_days(p uuid) returns table (user_id uuid, day date)
 language sql stable security definer set search_path = public as $$
   select f.user_id, f.day from public.pact_five f where f.pact_id = p and public.in_pact(p) $$;
@@ -30,7 +26,8 @@ alter table public.pact_five enable row level security;
 
 drop policy if exists "read five things" on public.pact_five;
 create policy "read five things" on public.pact_five for select to authenticated
-  using (public.in_pact(pact_id) and (user_id = auth.uid() or day < current_date - 1 or public.wrote_five(pact_id, day)));
+  using (public.in_pact(pact_id));
+drop function if exists public.wrote_five(uuid, date); -- from when entries stayed hidden until you'd written
 drop policy if exists "write your five things" on public.pact_five;
 create policy "write your five things" on public.pact_five for insert to authenticated
   with check (user_id = auth.uid() and public.in_pact(pact_id));
