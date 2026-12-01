@@ -34,7 +34,6 @@ alter table public.puzzle_state enable row level security;
 drop policy if exists "your focus sessions" on public.focus_sessions;
 create policy "your focus sessions" on public.focus_sessions for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
-drop policy if exists "your puzzles" on public.puzzle_weeks;  -- the old weekly table (never filled in a released version)
 drop policy if exists "your puzzle state" on public.puzzle_state;
 create policy "your puzzle state" on public.puzzle_state for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
