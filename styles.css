@@ -25,17 +25,22 @@
 html { -webkit-text-size-adjust: 100%; scrollbar-gutter: stable; }
 body {
   margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.35 Calibri, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
+  padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  -webkit-tap-highlight-color: transparent;
+}
+/* The colour wash sits on its own still layer behind the page. (A "fixed" background on the body is
+   repainted on every scroll on iPhone.) 100lvh keeps it the same size when the browser bar hides. */
+body::before {
+  content: ""; position: fixed; top: 0; left: 0; right: 0; height: 100vh; height: 100lvh; z-index: -1; pointer-events: none;
   background:
     radial-gradient(60vmax 50vmax at 0% 0%, rgba(173, 216, 230, 0.75), transparent 60%),
     radial-gradient(55vmax 45vmax at 100% 10%, rgba(250, 128, 114, 0.40), transparent 60%),
     radial-gradient(60vmax 50vmax at 100% 100%, rgba(255, 215, 0, 0.35), transparent 60%),
     radial-gradient(55vmax 50vmax at 0% 100%, rgba(144, 238, 144, 0.50), transparent 60%),
     var(--bg);
-  background-attachment: fixed;
-  color: var(--ink);
-  font: 15px/1.35 Calibri, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
-  padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
-  -webkit-tap-highlight-color: transparent;
 }
 body.locked { overflow: hidden; }
 /* Every page uses the same width. */
@@ -1210,7 +1215,6 @@ button.pz-chip { border: 0; cursor: pointer; font: inherit; font-size: 12px; fon
 .logo-btn img { width: 16px; height: 16px; border-radius: 4px; display: block; }
 
 /* ---------- Build a tree together: a quiet garden, cream cards, rounded type ---------- */
-body.gardening { background: linear-gradient(#c9d3c1, #dfe4d5 480px, #f6f3e8 900px) fixed; }
 .garden { --leaf: #6f8f55; --ink-g: #2e3d2f; --cream: #fffdf7; --lip: #e4dcc8; color: var(--ink-g); font-family: Calibri, ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif; max-width: 760px; margin: 0 auto; }
 .gd-head { display: flex; align-items: center; gap: 10px; padding: 14px 2px 6px; }
 .gd-head > div { margin-right: auto; background: var(--cream); border-radius: 18px; padding: 8px 16px; box-shadow: 0 4px 0 var(--lip), 0 10px 18px -12px rgba(46, 61, 47, .5); }
@@ -1272,7 +1276,8 @@ body.gardening { background: linear-gradient(#c9d3c1, #dfe4d5 480px, #f6f3e8 900
 .gd-list span { margin-left: auto; font-size: 12px; color: #6c7a69; }
 
 /* ---------- the 3D garden ---------- */
-body.gardening { background: radial-gradient(130vmax 70vmax at 50% 32vh, #dce2d6 0%, #cbd4c6 55%, rgba(180, 192, 176, 0) 100%), linear-gradient(#bfcab9, #e4e7da 90vh, #f6f3e8 150vh) fixed; }
+body.gardening { background: #f6f3e8; }
+body.gardening::before { background: radial-gradient(130vmax 70vmax at 50% 32vh, #dce2d6 0%, #cbd4c6 55%, rgba(180, 192, 176, 0) 100%), linear-gradient(#bfcab9, #e4e7da 90vh, #f6f3e8 150vh); }
 .g3-slot { height: min(82vh, 760px); min-height: 460px; margin: 0 calc(-1 * max(12px, env(safe-area-inset-right))) 8px calc(-1 * max(12px, env(safe-area-inset-left))); }
 .g3 { position: relative; height: 100%; overflow: hidden; color: #2e3d2f; font-family: Calibri, ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif; isolation: isolate; }
 .g3 canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
@@ -1386,3 +1391,9 @@ input[type="time"], input[type="date"] { box-sizing: border-box; min-width: 0; m
 .five-read li { padding: 2px 0; overflow-wrap: anywhere; }
 .five-read li::marker { color: var(--crayon); font-weight: 700; }
 .five-read p { margin: 2px 0 0; font-size: 13.5px; color: #525e4c; }
+
+/* On touch screens, cards that scroll don't blur what's behind them: over a soft colour wash it looks the
+   same, and the blur had to be redrawn while scrolling. Sheets and floating controls keep theirs. */
+@media (pointer: coarse) {
+  .card, .banner, .pgcard, .harea, .wday, .wstudy { -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
