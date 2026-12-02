@@ -1626,3 +1626,34 @@ body.night .banner { background: rgba(94, 159, 115, .14); }
 body.night .fd-tip { background: rgba(30, 39, 49, .97); color: var(--ink); border-color: rgba(255, 255, 255, .08); }
 body.night .fd-tip li, body.night .fd-tip p { color: var(--muted); }
 body.night .cell .box { background: rgba(255, 255, 255, .1); border-color: rgba(255, 255, 255, .14); }
+
+/* ---------- Opening animation (splash.js) ---------- */
+html.splashing { overflow: hidden; }
+#splash { position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; align-content: center; background:
+  radial-gradient(70% 50% at 20% 10%, #d6ebf3, transparent 70%), radial-gradient(70% 50% at 90% 15%, #f7d6cf, transparent 70%),
+  radial-gradient(70% 50% at 85% 95%, #f8ecbe, transparent 70%), radial-gradient(70% 50% at 10% 90%, #d5f0d2, transparent 70%), #f6f8f6;
+  animation: sp-away .5s 2.6s cubic-bezier(.4, 0, .2, 1) forwards; }
+#splash.night { background: #121820; }
+#splash.night .sp-word { color: #e6ebe8; }
+.sp-stage { position: relative; width: 190px; height: 190px; }
+.sp-wheel, .sp-tile { position: absolute; inset: 0; }
+.sp-wheel svg { width: 100%; height: 100%; overflow: visible; }
+.sp-wheel { animation: sp-spin 1.15s cubic-bezier(.2, .7, .25, 1) both, sp-gather .4s 1.1s cubic-bezier(.5, 0, .75, 0) forwards; }
+.sp-tile { display: grid; place-items: center; opacity: 0; transform: scale(.6); animation: sp-pop .45s 1.2s cubic-bezier(.34, 1.56, .64, 1) forwards; }
+.sp-icon { width: 168px; height: 168px; border-radius: 38px; overflow: hidden; display: grid; place-items: center; box-shadow: 0 14px 30px -12px rgba(40, 50, 45, .35); background:
+  radial-gradient(75% 75% at 12% 10%, #b9dcef 0%, rgba(185, 220, 239, 0) 70%), radial-gradient(75% 75% at 92% 14%, #f59a8c 0%, rgba(245, 154, 140, 0) 70%),
+  radial-gradient(75% 75% at 90% 92%, #fbdc54 0%, rgba(251, 220, 84, 0) 70%), radial-gradient(75% 75% at 8% 92%, #a6ecae 0%, rgba(166, 236, 174, 0) 70%), #f3e6cf; }
+.sp-glass { width: 55%; height: 55%; border-radius: 26%; background: linear-gradient(160deg, rgba(255, 255, 255, .9), rgba(255, 255, 255, .72)); box-shadow: inset 0 1px 0 #fff; display: grid; place-items: center; }
+.sp-glass svg { width: 100%; height: 100%; }
+.sp-glass path { fill: none; stroke: url(#sptick); stroke-width: 12; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 100; stroke-dashoffset: 100; animation: sp-draw .45s 1.5s cubic-bezier(.65, 0, .35, 1) forwards; }
+.sp-word { margin-top: 26px; font: 700 22px/1 Calibri, -apple-system, "SF Pro Rounded", sans-serif; letter-spacing: -.01em; color: #1f2a24; opacity: 0; transform: translateY(6px); animation: sp-rise .4s 1.8s ease-out forwards; }
+#splash.skip { animation: sp-away .25s forwards; }
+#splash.still .sp-wheel { animation: none; opacity: 0; }
+#splash.still .sp-tile, #splash.still .sp-glass path, #splash.still .sp-word { animation-duration: .01s; animation-delay: .1s; }
+#splash.still { animation: sp-away .4s 1.2s ease forwards; }
+@keyframes sp-spin { from { transform: rotate(-200deg) scale(.55); opacity: 0; } 20% { opacity: 1; } to { transform: rotate(360deg) scale(1); } }
+@keyframes sp-gather { to { transform: rotate(420deg) scale(.35); opacity: 0; } }
+@keyframes sp-pop { to { opacity: 1; transform: scale(1); } }
+@keyframes sp-draw { to { stroke-dashoffset: 0; } }
+@keyframes sp-rise { to { opacity: 1; transform: none; } }
+@keyframes sp-away { to { opacity: 0; transform: scale(1.06); visibility: hidden; } }
