@@ -17,6 +17,8 @@ final class WebController: NSObject, ObservableObject {
         return URL(string: "https://\(host)/")!
     }()
     let webView: WKWebView
+    @Published var night = false // the page's night mode, so the strip under the clock matches
+    private let tap = UIImpactFeedbackGenerator(style: .light)
     private weak var signInSheet: SFSafariViewController?
     private var pageToOpen: String? // asked for while the web app was still loading
 
@@ -125,6 +127,10 @@ final class WebController: NSObject, ObservableObject {
             }
         case "reminders-test":
             Reminders.shared.test()
+        case "haptic": // a tick on This week
+            tap.impactOccurred()
+        case "theme":
+            night = body["night"] as? Bool ?? false
         case "signedin":
             signInSheet?.dismiss(animated: true)
         default:

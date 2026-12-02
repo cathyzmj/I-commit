@@ -142,6 +142,22 @@ function person(m, x, z, r, shirt, hair, done) {
 }
 const SPOT = { tree: [0, 0], cottage: [-6.6, -5.2], yard: [6.3, -5.6], box: [6.7, 2.4], mail: [3.3, 7.2], pond: [-6.6, 3.4] };
 const GIFT = [5.0, 3.5];
+// Where people walk: the stone ring, the paths out to each place, and a few spots on the lawn.
+// Each node lists its neighbours; walkers wander from node to node and pause at the ends.
+const WALK = (() => {
+  const nodes = [], link = (a, b) => { nodes[a].next.push(b); nodes[b].next.push(a); };
+  const add = (x, z, stop = 0) => nodes.push({ x, z, stop, next: [] }) - 1;
+  const ring = Array.from({ length: 16 }, (_, i) => { const a = (i / 16) * Math.PI * 2; return add(Math.cos(a) * 4.2, Math.sin(a) * 4.2); });
+  ring.forEach((n, i) => link(n, ring[(i + 1) % 16]));
+  const nearest = (x, z) => ring.reduce((b, n) => (Math.hypot(nodes[n].x - x, nodes[n].z - z) < Math.hypot(nodes[b].x - x, nodes[b].z - z) ? n : b), ring[0]);
+  const spoke = (from, to, t) => { const s0 = add(from[0], from[1]); link(s0, nearest(from[0], from[1]));
+    const e = add(from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, 1); link(s0, e); return e; };
+  spoke([-3.1, -2.9], SPOT.cottage, 0.74); spoke([3, -3], SPOT.yard, 0.45); spoke([4, 1.4], SPOT.box, 0.35);
+  spoke([1, 5.4], SPOT.mail, 0.72); spoke([-3.8, 1.9], SPOT.pond, 0.5);
+  const f0 = add(0, 5.2), f1 = add(0, 7.4), f2 = add(0, 9.3, 1); link(f0, nearest(0, 4.2)); link(f0, f1); link(f1, f2);
+  for (const [x, z] of [[-2.1, 4.75], [4.6, -0.7], [-4.9, -0.9], [2.6, -5.6]]) link(add(x, z, 1), nearest(x, z));
+  return nodes;
+})();
 function ground(m) {
   // grass, rim, soil and hanging rock
   m.prism([0, -0.5, 0], R, R, 0.5, 44, SNOW ? '#dfe6e6' : '#8ea365', { top: SNOW ? '#eef2f1' : '#a6ba7f' });
@@ -380,10 +396,13 @@ function createHero() {
       walkSig = wk;
       for (const w of walkers) { gl.deleteBuffer(w.gpu.buf); gl.deleteVertexArray(w.gpu.vao); }
       const two = data.people.buddy !== null;
-      walkers = [{ gpu: upload(personMesh('#e08a6a', '#4a3426', data.people.me)), a0: 2.12, dir: 1, lag: 0 }];
-      if (two) walkers.push({ gpu: upload(personMesh('#7d9fd0', '#2c2620', data.people.buddy)), a0: 1.02, dir: -1, lag: 0 });
-      if (pets.cat) walkers.push({ gpu: upload(catMesh()), a0: 2.12, dir: 1, lag: 0.34, pet: true });
-      if (pets.dog) walkers.push(two ? { gpu: upload(dogMesh()), a0: 1.02, dir: -1, lag: 0.36, pet: true } : { gpu: upload(dogMesh()), a0: 2.12, dir: 1, lag: pets.cat ? 0.66 : 0.34, pet: true });
+      const who = (gpu, node, extra) => ({ gpu, x: WALK[node].x, z: WALK[node].z, face: 0, at: node, to: node, wait: 1 + walkers.length * 1.3, moving: 0, r: 0.42, ...extra });
+      walkers = [];
+      walkers.push(who(upload(personMesh('#e08a6a', '#4a3426', data.people.me)), 6));
+      if (two) walkers.push(who(upload(personMesh('#7d9fd0', '#2c2620', data.people.buddy)), 2));
+      if (pets.cat) walkers.push(who(upload(catMesh()), 7, { pet: walkers[0], r: 0.3, side: 1 }));
+      if (pets.dog) walkers.push(who(upload(dogMesh()), 3, { pet: walkers[two ? 1 : 0], r: 0.34, side: two || !pets.cat ? 1 : -1 }));
+      for (const w of walkers) if (w.pet) { w.x += 0.6 * w.side; }
     }
     const ts = JSON.stringify([data.stage, data.wilt, data.fruit]);
     if (ts !== treeSig) {
@@ -403,12 +422,11 @@ function createHero() {
       tagBox.textContent = ''; nav.textContent = '';
       tags = data.places.map((p) => {
         const b = document.createElement('button');
-        b.className = 'g3-tag g3-card'; b.dataset.k = p.key; b.type = 'button'; b.setAttribute('aria-label', `${p.title}: ${p.sub}`);
-        b.innerHTML = `<i>${ICON[p.key]}</i><span><b></b><small></small></span>`;
-        b.querySelector('b').textContent = p.title; b.querySelector('small').textContent = p.sub;
+        b.className = 'g3-tag g3-card'; b.dataset.k = p.key; b.type = 'button'; b.setAttribute('aria-label', `${p.title}: ${p.sub}`); b.title = `${p.title} · ${p.sub}`;
+        b.innerHTML = `<i>${ICON[p.key]}</i>`; // just the icon; the name shows on hover and to screen readers
         b.onclick = () => visit(p.key);
         tagBox.appendChild(b);
-        const n = document.createElement('button'); n.type = 'button'; n.dataset.k = p.key; n.innerHTML = `${ICON[p.key]}<b></b>`; n.querySelector('b').textContent = p.nav; nav.appendChild(n);
+        const n = document.createElement('button'); n.type = 'button'; n.dataset.k = p.key; n.innerHTML = ICON[p.key]; n.title = p.title; n.setAttribute('aria-label', p.title); nav.appendChild(n);
         return { key: p.key, el: b };
       });
       nav.hidden = !data.places.length;
@@ -418,8 +436,9 @@ function createHero() {
   }
 
   // sideways drags turn the island (up and down still scrolls the page on a phone); pinch zooms
-  const fingers = new Map(); let pinch = 0;
-  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); goal = null; });
+  const fingers = new Map(); let pinch = 0, idleUntil = 0, downAt = null;
+  const rest = () => { idleUntil = performance.now() / 1000 + 4; };
+  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); downAt = [e.clientX, e.clientY]; rest(); if (!viewKey) goal = null; });
   canvas.addEventListener('pointermove', (e) => {
     const old = fingers.get(e.pointerId); if (!old) return;
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
@@ -427,17 +446,68 @@ function createHero() {
     cam.yaw -= (e.clientX - old[0]) / 170;
     if (e.pointerType === 'mouse') cam.pitch = Math.max(0.32, Math.min(1.15, cam.pitch + (e.clientY - old[1]) / 300));
   });
-  const lift_ = (e) => { fingers.delete(e.pointerId); pinch = 0; };
+  const lift_ = (e) => {
+    fingers.delete(e.pointerId); pinch = 0; rest();
+    // a tap (not a drag) while looking at a place goes back to the whole island
+    if (e.type === 'pointerup' && viewKey && downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 8) home();
+    downAt = null;
+  };
+  // ...and so does a tap anywhere else on the page, or Escape
+  document.addEventListener('pointerdown', (e) => { if (viewKey && el.isConnected && !el.contains(e.target) && !e.target.closest('.fdonut, .sheet, .toast')) home(); }, true);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && viewKey && el.isConnected) home(); });
   canvas.addEventListener('pointerup', lift_); canvas.addEventListener('pointercancel', lift_);
   canvas.addEventListener('wheel', (e) => { if (!e.ctrlKey) return; e.preventDefault(); goal = null; cam.dist = Math.max(16, Math.min(70, cam.dist * (1 + e.deltaY / 160))); }, { passive: false }); // trackpad pinch
   canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); dead = true; });
+
+  // People wander the paths and stop now and then; pets follow their person. Nobody walks through anybody:
+  // they keep a little space, and someone in the way is passed on the right.
+  function walk(dt) {
+    if (still || !walkers.length) return;
+    const taken = new Set(walkers.filter((w) => !w.pet).map((w) => w.to));
+    for (const w of walkers) {
+      let gx, gz, speed;
+      if (w.pet) { // a step behind and beside its person
+        const o = w.pet, bx = Math.sin(o.face), bz = Math.cos(o.face);
+        gx = o.x - bx * 0.75 + bz * 0.5 * w.side; gz = o.z - bz * 0.75 - bx * 0.5 * w.side;
+        speed = Math.min(1.25, Math.hypot(gx - w.x, gz - w.z) * 1.6);
+        if (speed < 0.12) speed = 0;
+      } else {
+        if (w.wait > 0) { w.wait -= dt; speed = 0; gx = w.x; gz = w.z; }
+        else {
+          const n = WALK[w.to];
+          if (Math.hypot(n.x - w.x, n.z - w.z) < 0.15) { // arrived: maybe rest, then pick somewhere new (not where someone else is going)
+            const from = w.at; w.at = w.to;
+            if (n.stop || Math.random() < 0.12) w.wait = 2 + Math.random() * 4;
+            const opts = n.next.filter((k) => k !== from && !taken.has(k));
+            w.to = (opts.length ? opts : n.next)[Math.floor(Math.random() * (opts.length || n.next.length))];
+            taken.add(w.to);
+          }
+          gx = WALK[w.to].x; gz = WALK[w.to].z; speed = 0.55;
+        }
+      }
+      let vx = 0, vz = 0;
+      if (speed) { const d = Math.hypot(gx - w.x, gz - w.z) || 1; vx = (gx - w.x) / d * speed; vz = (gz - w.z) / d * speed; }
+      for (const o of walkers) { // someone ahead and close: step round them, to the right
+        if (o === w || !speed) continue;
+        const dx = o.x - w.x, dz = o.z - w.z, d = Math.hypot(dx, dz), ahead = (dx * vx + dz * vz) / (d * speed || 1);
+        if (d < 1.4 && ahead > 0.55) { const k = (1.4 - d) / 1.4, fx = vx / speed, fz = vz / speed; vx += fz * k * speed * 1.2; vz -= fx * k * speed * 1.2; } // both sidestep the same way, so they pass
+      }
+      w.x += vx * dt; w.z += vz * dt; w.moving = Math.hypot(vx, vz);
+      if (w.moving > 0.08) { const want = Math.atan2(vx, vz); let d = want - w.face; d = Math.atan2(Math.sin(d), Math.cos(d)); w.face += d * Math.min(1, dt * 6); }
+    }
+    for (let i = 0; i < walkers.length; i++) for (let j = i + 1; j < walkers.length; j++) { // never overlap
+      const a = walkers[i], b = walkers[j], dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz) || 0.001, min = a.r + b.r;
+      if (d < min) { const push = (min - d) / 2, ux = dx / d, uz = dz / d; a.x -= ux * push; a.z -= uz * push; b.x += ux * push; b.z += uz * push; }
+    }
+    for (const w of walkers) { const d = Math.hypot(w.x, w.z); if (d < 2.45) { w.x *= 2.45 / d; w.z *= 2.45 / d; } if (d > R - 1.2) { w.x *= (R - 1.2) / d; w.z *= (R - 1.2) / d; } } // off the raised bed, on the island
+  }
 
   function paint(t) {
     const narrow = el.clientWidth < 700, dpr = Math.min(narrow ? 1.75 : 2, devicePixelRatio || 1);
     const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
     if (!w || !h) return;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    const aspect = w / h, dist = cam.dist * Math.max(1, 0.9 / aspect), pitch = cam.pitch + (!viewKey && aspect < 0.8 ? 0.28 : 0);
+    const aspect = w / h, dist = cam.dist * Math.max(1, 0.9 / aspect) * (aspect > 1.25 ? 0.84 : 1), pitch = cam.pitch + (!viewKey && aspect < 0.8 ? 0.28 : 0);
     const eye = [cam.target[0] + dist * Math.cos(pitch) * Math.sin(cam.yaw), cam.target[1] + dist * Math.sin(pitch), cam.target[2] + dist * Math.cos(pitch) * Math.cos(cam.yaw)];
     const vp = mul(perspective(0.55, aspect, 1, 400), lookAt(eye, cam.target));
     const draw = (prog, matrix) => {
@@ -446,11 +516,9 @@ function createHero() {
       if (prog === main) { gl.uniform3fv(prog.u.uDir, SUN); gl.uniform1i(prog.u.uShadow, 0); gl.uniform1i(prog.u.uTaps, narrow ? 1 : 2); }
       const one = (m, o = [0, 0, 0], yaw = 0) => { if (!m) return; gl.uniform3fv(prog.u.uOffset, o); gl.uniform1f(prog.u.uYaw, yaw); gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); };
       one(world); one(tree); one(gift);
-      for (const w of walkers) { // round the stone ring: walk for 11 s, stand for 5 s
-        const tt = still ? 0 : t, cyc = 16, go = 11, r = tt % cyc, f = Math.floor(tt / cyc) * go + Math.min(r, go), moving = !still && r < go;
-        const a = w.a0 + w.dir * (f * 0.085 - w.lag), x = Math.cos(a) * 4.2, z = Math.sin(a) * 4.2;
-        const bob = moving ? Math.abs(Math.sin(t * (w.pet ? 11 : 7))) * (w.pet ? 0.05 : 0.07) : 0;
-        one(w.gpu, [x, bob, z], w.dir > 0 ? -a : Math.PI - a);
+      for (const w of walkers) {
+        const bob = w.moving > 0.08 ? Math.abs(Math.sin(t * (w.pet ? 11 : 7))) * (w.pet ? 0.05 : 0.07) : 0;
+        one(w.gpu, [w.x, bob, w.z], w.face);
       }
       if (snow && !still && prog === main) { const y0 = -((t * 0.55) % 14); one(snow, [Math.sin(t * 0.2) * 0.6, y0, 0]); one(snow, [Math.sin(t * 0.2) * 0.6, y0 + 14, 0]); }
       if (petals && !still) for (let i = 0; i < 2; i++) one(petals, [Math.sin(t * 0.4 + i * 3) * 0.7, 4.6 - ((t * 0.5 + i * 2.4) % 4.4), Math.cos(t * 0.3 + i) * 0.5]);
@@ -482,6 +550,8 @@ function createHero() {
     const t = ms / 1000;
     if (el.clientWidth < 700 && t - last < 1 / 31) { requestAnimationFrame(step); return; } // 30 frames a second is plenty on a phone
     const dt = Math.min(0.25, t - last || 0.016); last = t; // (capped, so a stalled tab doesn't jump)
+    walk(dt);
+    if (!still && !viewKey && !fingers.size && t > idleUntil) { const turn = dt * 0.045; cam.yaw += turn; if (goal) goal.yaw += turn; } // turns slowly by itself
     if (goal) { const k = still ? 1 : 1 - Math.exp(-dt * 3.4); cam.target = cam.target.map((v, i) => v + (goal.target[i] - v) * k); cam.dist += (goal.dist - cam.dist) * k; cam.pitch += (goal.pitch - cam.pitch) * k; cam.yaw += (goal.yaw - cam.yaw) * k; }
     paint(t);
     requestAnimationFrame(step);
@@ -489,7 +559,7 @@ function createHero() {
   function start() { if (!running && el.isConnected && onScreen && !dead) { running = true; requestAnimationFrame(step); } }
   new IntersectionObserver((list) => { onScreen = list[0].isIntersecting; start(); }).observe(el);
 
-  return { el, update, start, visit, paint, get dead() { return dead; } };
+  return { el, update, start, visit, paint, get dead() { return dead; }, get walkers() { return walkers; } };
 }
 // Put the garden in the page. The same canvas is moved into each new render, so the view stays where it was.
 function attach(slot, data) {
@@ -501,5 +571,5 @@ function attach(slot, data) {
   hero.start();
   return true;
 }
-window.Garden3D = { supported, attach, visit: (key) => hero && hero.visit(key) };
+window.Garden3D = { supported, attach, visit: (key) => hero && hero.visit(key), walkers: () => (hero ? hero.walkers.map(({ x, z, moving, pet }) => ({ x, z, moving, pet: !!pet })) : []) };
 })();

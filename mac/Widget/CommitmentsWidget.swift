@@ -31,7 +31,15 @@ struct CommitmentsWidget: Widget {
         }
         .configurationDisplayName("I Commit!")
         .description("Today's progress and what's left. Opens the app.")
-        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
+        .supportedFamilies(families)
+    }
+
+    private var families: [WidgetFamily] {
+        #if os(iOS)
+        [.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline] // + Lock Screen
+        #else
+        [.systemSmall, .systemMedium, .systemLarge]
+        #endif
     }
 }
 
@@ -50,6 +58,8 @@ struct CommitmentsWidgetView: View {
             let model = TodayModel(snapshot, now: entry.date)
             if model.newWeek {
                 Message(title: "New week 🎉", text: "Open I Commit! to start this week.")
+            } else if let lock = lockScreen(model) {
+                lock
             } else {
                 switch family {
                 case .systemSmall: SmallView(m: model)
@@ -60,6 +70,39 @@ struct CommitmentsWidgetView: View {
         } else {
             Message(title: "I Commit!", text: "Open the I Commit! app once to set up this widget.")
         }
+    }
+}
+
+// MARK: - Lock Screen (iPhone): today's ticks as a ring, a bar with what's next, or one line by the clock
+
+extension CommitmentsWidgetView {
+    private func lockScreen(_ m: TodayModel) -> AnyView? {
+        #if os(iOS)
+        let done = m.day.done, total = max(m.day.total, 0)
+        let next = m.items.first { !$0.done }?.name
+        switch family {
+        case .accessoryCircular:
+            return AnyView(Gauge(value: Double(done), in: 0...Double(max(total, 1))) {
+                Image(systemName: "checkmark")
+            } currentValueLabel: {
+                Text("\(done)/\(total)").monospacedDigit()
+            }
+            .gaugeStyle(.accessoryCircularCapacity))
+        case .accessoryRectangular:
+            return AnyView(VStack(alignment: .leading, spacing: 2) {
+                Text(total > 0 && done == total ? "All done today ✓" : "\(done) of \(total) done today").font(.headline).widgetAccentable()
+                ProgressView(value: Double(done), total: Double(max(total, 1))).tint(.primary)
+                Text(next.map { "Next: \($0)" } ?? (total > 0 ? "Nothing left" : "Nothing planned")).font(.caption).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading))
+        case .accessoryInline:
+            return AnyView(Text(total > 0 && done == total ? "✓ All done today" : "✓ \(done)/\(total) today\(next.map { " · \($0)" } ?? "")"))
+        default:
+            return nil
+        }
+        #else
+        return nil
+        #endif
     }
 }
 
