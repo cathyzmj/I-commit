@@ -542,6 +542,9 @@ function render() {
   fillSideSections();
   if (route.page === 'puzzle') layoutPuzzle();
   document.body.classList.toggle('gardening', route.tab === 'buddy');
+  document.body.dataset.area = route.page === 'course' ? 'academics' : route.page === 'project' || route.page === 'project-edit' ? 'gallery'
+    : route.id || route.page ? '' : (HOME_AREAS.find((a) => a.tabs.includes(route.tab)) || {}).key || '';
+  if (fiveJump && document.getElementById('fiveCard')) { fiveJump = false; setTimeout(goToFive, 80); }
   layoutGarden();
   if (['plan', 'today', 'home'].includes(route.tab)) puzzleNotify();
   if (route.page === 'project') scrollTimeline();
@@ -1552,7 +1555,7 @@ async function setShareCalendar(level) {
 const TREE_EPOCH = '2026-11-25', TREE_DAYS = 7, TREE_MISS = 3;
 const TREE_STAGES = ['Seed', 'Sprout', 'Seedling', 'Sapling', 'Young tree', 'In flower', 'Setting fruit', 'Mature tree'];
 const TREE_FRUITS = [['apple', '#d9483b'], ['orange', '#f29a2e'], ['lemon', '#f2d13a'], ['cherry', '#b3203a'], ['peach', '#f6a481'], ['plum', '#7c4a8c'], ['pear', '#b9cc4a'], ['pomegranate', '#c8334b'], ['blueberry', '#4a63b8'], ['fig', '#7d4a6e'], ['mango', '#f5b23d']];
-const TREE_DEFAULT_TASKS = ['Career prep practice', 'Five things'];
+const TREE_DEFAULT_TASKS = ['Five things'];
 function treeFruit(seed) { // what's in the mystery box: the same for both of you, with a rare golden one
   const r = rngFrom(`fruit${seed}`)();
   const [name, color] = r < 0.06 ? ['golden apple', '#e9b824'] : TREE_FRUITS[Math.min(TREE_FRUITS.length - 1, Math.floor(((r - 0.06) / 0.94) * TREE_FRUITS.length))];
@@ -1689,7 +1692,24 @@ async function treeRemoveTask(id) {
 // A short log built into Our Tree: write five things, and that ticks "Five things" for the day. The calendar
 // below it draws a fruit or flower in crayon for days everyone wrote, a sprout when only some did, and a
 // little tree on the day a tree finished growing. Needs supabase/five-things.sql.
-const isFiveTask = (t) => /^five things$/i.test(t.title.trim());
+const isFiveName = (s) => /^five things$/i.test(String(s || '').trim());
+const isFiveTask = (t) => isFiveName(t.title);
+let fiveJump = false; // tapped Five things on This week: scroll to the card once Our Tree has drawn it
+// Five things is also a daily routine on This week. Writing them in Our Tree ticks it.
+function tickFiveRoutine(day) {
+  const c = state.commitments.find((x) => !x.archived && x.freq === 'daily' && x.kind === 'task' && isFiveName(x.name));
+  const w = c && getWeek(weekOf(day), true), it = w && w.items[c.id];
+  if (!it || it.ticks[dayIndexOf(day)]) return;
+  it.ticks[dayIndexOf(day)] = true;
+  save();
+}
+// Everyone gets the routine once (on each device, the first time; not again if you delete it).
+function ensureFiveRoutine() {
+  try { if (localStorage.getItem('fiveRoutine')) return; localStorage.setItem('fiveRoutine', '1'); } catch { return; }
+  if (state.commitments.some((c) => isFiveName(c.name))) return;
+  state.commitments.push(newCommitment({ name: 'Five things', section: 'Other', freq: 'daily', kind: 'task', hours: 0.25, order: nextOrder() }));
+  save(); render();
+}
 // Five things count a day as still running until 2am, so writing them just after midnight still counts for the day that just ended.
 const FIVE_GRACE_HOUR = 2;
 const fiveGrace = () => new Date().getHours() < FIVE_GRACE_HOUR;
@@ -1734,6 +1754,7 @@ async function saveFive(form) {
   fiveDraft = null; fiveSel = null; fiveMonth = null;
   document.activeElement.blur();
   toast('Five things saved');
+  tickFiveRoutine(day);
   if (day !== todayISO()) await tickFiveFor(p, day); // after midnight but before 2am: it's still yesterday's
   await refreshBuddy(); // buddyAutoTick() then ticks today's task for you
 }
@@ -2040,13 +2061,11 @@ function invitesHtml(inPact) {
     <p class="small">${inPact ? 'Accepting moves you out of your current pact.' : 'Do it together: each of you ticks your own day, and the streak grows on days you both finish.'}</p>
     <div class="btn-row"><button class="btn primary" data-act="invite-accept" data-id="${x.pactId}">Accept</button><button class="btn" data-act="invite-decline" data-id="${x.pactId}">Decline</button></div></section>`).join('');
 }
-function buddyTodayLine() {
+function inviteLine() {
   const calInv = calPeople.find((p) => p.incoming && !p.accepted);
   if (calInv) return `<div class="pace"><a href="#/cal">📅 ${escapeHtml(calInv.name || calInv.email)} wants to share calendars · open ›</a></div>`;
   if (myInvites.length) return `<div class="pace"><a href="#/buddy">✉️ ${escapeHtml(myInvites[0].from.join(' & ') || 'Someone')} invited you to build a tree · open ›</a></div>`;
-  if (!buddyView) return '';
-  const others = buddyView.members.filter((m) => !m.me), { cur } = treeHistory(buddyView);
-  return `<div class="pace"><a href="#/buddy">🌳 Our tree · day ${cur.good}/${TREE_DAYS}${cur.state === 'wilted' ? ' · wilting' : ''} · ${others.length ? others.map((m) => `${escapeHtml(m.name)} ${m.days[todayISO()] ? '✅' : '⬜'}`).join(' · ') : 'waiting for your buddy'} ›</a></div>`;
+  return '';
 }
 const has3d = () => !!(window.Garden3D && Garden3D.supported());
 // What the 3D garden shows: the tree's state, who's done, the grown trees and the words on its labels and cards.
@@ -5064,7 +5083,8 @@ function planDayHtml(wk, w, i) {
     const ok = dayDone(it, i);
     total++; if (ok) done++;
     const prog = it.kind === 'counter' ? `${round2(it.counts[i])}/${round2(it.target)}${it.unit ? ` ${it.unit}` : ''}` : it.freq === 'periodic' ? `every ${everyLabel(it.everyDays || 7)}` : '';
-    rows.push(`<li><button class="wb ${ok ? 'done' : ''}" data-cell="${wk}:${id}:${i}" aria-label="${escapeHtml(cellLabel(it, i))}">
+    const five = isFiveName(it.name) && it.kind === 'task' && d === fiveDay() && !!(sbUser && buddyView && buddyView.five);
+    rows.push(`<li><button class="wb ${ok ? 'done' : ''}" data-cell="${wk}:${id}:${i}" ${five ? 'data-five="1"' : ''} aria-label="${escapeHtml(five ? `Five things: ${ok ? 'written. Read them' : 'write them'} in Our Tree` : cellLabel(it, i))}">
       <span class="wbox">${ok ? CHECK : ''}</span><span class="wname">${escapeHtml(it.name)}</span>${prog || focusMinOf(it, i) ? `<small>${escapeHtml([prog, focusMinOf(it, i) ? fmtMin(focusMinOf(it, i)) : ''].filter(Boolean).join(' · '))}</small>` : ''}</button>${focusBtn(id, wk, i, it)}</li>`);
   }
   const ones = w ? itemsOf(w, 'once').filter(([, it]) => it.date === d && !it.schedule) : [];
@@ -5140,24 +5160,67 @@ function whiteboardColHtml() {
     ${wbPick ? '<p class="help"><b>Now tap a day</b> to place it, or tap it again to cancel.</p>' : tasks.length + notes.length ? '<p class="help">Tap one, then tap a day. Or drag it there.</p>' : ''}
   </aside>`;
 }
+// The bar at the top of This week: today or the whole week (your choice, kept on this device), with a small
+// animal on it. It runs along while there's something left, yawns late in the evening and sleeps at night or
+// once everything is done.
+let barMode = 'today';
+try { barMode = localStorage.getItem('barMode') === 'week' ? 'week' : 'today'; } catch {}
+const CRITTER = `<svg viewBox="0 0 40 30" aria-hidden="true">
+  <g class="cr-body">
+    <ellipse class="cr-leg back" cx="10" cy="25" rx="3.6" ry="2"/><ellipse class="cr-leg front" cx="22" cy="25.5" rx="2.8" ry="1.8"/>
+    <circle cx="4.5" cy="17" r="3.2" class="cr-tail"/>
+    <ellipse cx="15" cy="18.5" rx="10.5" ry="7.2"/>
+    <g class="cr-head"><ellipse cx="25" cy="3.8" rx="2.1" ry="5.4" transform="rotate(-14 25 9)"/><ellipse cx="29.2" cy="4.2" rx="2.1" ry="5.4" transform="rotate(12 29 9)"/>
+      <ellipse cx="25" cy="4.4" rx="0.9" ry="3.6" transform="rotate(-14 25 9)" class="cr-in"/><ellipse cx="29.2" cy="4.8" rx="0.9" ry="3.6" transform="rotate(12 29 9)" class="cr-in"/>
+      <circle cx="28" cy="13" r="6.4"/><circle cx="34.2" cy="13.6" r="1" class="cr-nose"/>
+      <circle cx="30.2" cy="11.6" r="1.05" class="cr-eye open"/><path d="M28.9 12q1.3 1.1 2.6 0" class="cr-eye shut"/>
+      <ellipse cx="32.6" cy="16.4" rx="1.3" ry="1.5" class="cr-mouth"/><circle cx="26.4" cy="15" r="1.3" class="cr-cheek"/></g>
+  </g>
+  <text x="33" y="5" class="cr-z">z</text><text x="37" y="1" class="cr-z z2">z</text></svg>`;
+function critterMood(done) {
+  const h = new Date().getHours();
+  if (h >= 23 || h < 6 || done) return 'sleep';
+  if (h >= 21) return 'yawn';
+  return 'run';
+}
+function progressBarHtml(wk, w, cur) {
+  const week = !cur || barMode === 'week';
+  let pct, label;
+  if (week) {
+    const s = weekStats(w);
+    if (!s.total) return '';
+    pct = s.pct; label = `${Math.round(pct * 100)}% of ${cur ? 'this week' : 'the week'} ticked`;
+  } else {
+    const d = dayStats(w, todayIndex(wk));
+    pct = d.total ? d.done / d.total : 0;
+    label = d.total ? `${d.done} of ${d.total} done today` : 'Nothing planned today';
+  }
+  const p = Math.round(Math.min(1, pct) * 1000) / 10, mood = cur ? critterMood(pct >= 1) : 'sleep';
+  const says = { run: 'running along', yawn: 'yawning', sleep: 'asleep' }[mood];
+  return `<div class="pbar" data-mood="${mood}">
+    <div class="pbar-top">${cur ? `<div class="pbar-seg" role="group" aria-label="Show progress for">${[['today', 'Today'], ['week', 'This week']].map(([k, l]) =>
+      `<button data-act="bar-mode" data-m="${k}" aria-pressed="${barMode === k}">${l}</button>`).join('')}</div>` : ''}<span class="pbar-n">${label}</span></div>
+    <div class="pbar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p)}" aria-label="${label}">
+      <i style="width:${p}%"></i><span class="critter" style="--at:${p}%" title="Your bunny is ${says}">${CRITTER}</span></div>
+  </div>`;
+}
 function planHtml() {
   const wk = planWk || currentWeekKey(), w = getWeek(wk);
   const cur = wk === currentWeekKey();
-  const ws = w ? weekStats(w) : null, focused = weekFocusMin(w);
   return `
     <header class="top">${topBar({ left: '<button class="icon-btn" data-act="plan-week" data-d="-1" aria-label="Previous week">‹</button>',
       label: cur ? 'This week' : weekLabel(wk), title: weekRange(wk), titleAct: cur ? '' : 'data-act="plan-week" data-d="0"',
       right: '<button class="icon-btn" data-act="plan-week" data-d="1" aria-label="Next week">›</button>' + menuBtn })}
-      ${ws && ws.total ? `<div class="pace"><a href="#/routine">${fmtH(ws.actual)} of ${fmtH(ws.planned)} · ${Math.round(ws.pct * 100)}% ticked${focused ? ` · ${fmtMin(focused)} focused` : ''} ›</a></div>` : ''}
-      ${cur ? buddyTodayLine() : ''}
+      ${w ? progressBarHtml(wk, w, cur) : ''}
+      ${cur ? inviteLine() : ''}
       <div class="plan-links"><a href="#/cal">Calendar</a>
         <span class="plan-show">Show:${PLAN_EXTRAS.map(([k, l]) => `<button class="mini-btn ${planExtras[k] ? 'on' : ''}" data-act="plan-extra" data-k="${k}" aria-pressed="${!!planExtras[k]}">${l}</button>`).join('')}</span></div>
     </header>
     ${reviewBannerHtml()}
     ${signInHintHtml()}
     <div class="plan">
-      <div class="plan-days" data-section="Week">${puzzleLineHtml()}${planWeeklyHtml(wk, w)}${planStudyHtml(wk)}${DAY_NAMES.map((_, i) => planDayHtml(wk, w, i)).join('')}</div>
-      <div class="plan-side">${whiteboardColHtml()}</div>
+      <div class="plan-days" data-section="Week">${planWeeklyHtml(wk, w)}${planStudyHtml(wk)}${DAY_NAMES.map((_, i) => planDayHtml(wk, w, i)).join('')}</div>
+      <div class="plan-side">${whiteboardColHtml()}${focusCardHtml()}${puzzleCardHtml()}</div>
     </div>`;
 }
 
@@ -5260,11 +5323,11 @@ document.addEventListener('pointercancel', () => { if (wDrag) { endWDrag(wDrag);
 // for each area, filled as far as this week's progress there. Click one to go in. Inside the app the
 // ring stays as a small floating donut that opens when you point at it (or tap it on a phone).
 const HOME_AREAS = [
-  { key: 'routine', name: 'Routine', href: '#/routine', tabs: ['routine', 'commitments'], color: 'green' },
+  { key: 'routine', name: 'Routine', href: '#/routine', tabs: ['routine', 'commitments'], color: 'pink' },
   { key: 'academics', name: 'Academics', href: '#/academics', tabs: ['academics'], color: 'blue' },
   { key: 'apps', name: 'Career', href: '#/apps', tabs: ['apps'], color: 'amber' },
   { key: 'gallery', name: 'Projects', href: '#/gallery', tabs: ['gallery'], color: 'purple' },
-  { key: 'buddy', name: 'Our Tree', href: '#/buddy', tabs: ['buddy'], color: 'coral' },
+  { key: 'buddy', name: 'Our Tree', href: '#/buddy', tabs: ['buddy'], color: 'green' },
 ];
 const CENTRE_TABS = ['plan', 'cal'];
 // What each slice says, and how full it is (null = no fill, just the slice).
@@ -5325,13 +5388,14 @@ function donutSvg({ labels = true, current = null, big = false } = {}) {
       ${labels ? `<text x="${tx}" y="${ty}" class="dlabel ${st.pct != null && st.pct > 0.55 ? 'light' : ''}" fill="${ink}">${a.name.includes(' ')
         ? a.name.split(' ').map((w2, k) => `<tspan x="${tx}" dy="${k ? '1.15em' : '-0.55em'}">${escapeHtml(w2)}</tspan>`).join('') : escapeHtml(a.name)}</text>` : ''}</a>`;
   }).join('');
-  const c = weekCentre(), onC = current === 'centre';
+  const c = weekCentre(), onC = current === 'centre', toCal = !big && route.tab === 'plan';
   return `<svg class="donut ${big ? 'big' : ''}" viewBox="-112 -112 224 224" role="img" aria-label="I Commit! areas">
     ${slices}
-    <a href="#/plan" class="dcentre ${onC ? 'on' : ''}" aria-label="This week">
+    <a href="${toCal ? '#/cal' : '#/plan'}" class="dcentre ${onC ? 'on' : ''}" aria-label="${toCal ? 'Calendar' : 'This week'}">
       <circle r="${r - 4}"/>
-      <text y="-13" class="dc-l">This week</text><text y="6" class="dc-b">${Math.round(c.pct * 100)}%</text>
-      <text y="23" class="dc-s">${c.left ? `${c.left} left today` : 'all done today'}</text></a>
+      ${toCal ? '<text y="-4" class="dc-b dc-cal">Calendar</text><text y="16" class="dc-s">tap to switch</text>'
+        : `<text y="-13" class="dc-l">This week</text><text y="6" class="dc-b">${Math.round(c.pct * 100)}%</text>
+      <text y="23" class="dc-s">${c.left ? `${c.left} left today` : 'all done today'}</text>`}</a>
   </svg>`;
 }
 function puzzleAreaHtml() {
@@ -5359,7 +5423,12 @@ function homeHtml() {
 function floatDonutHtml() {
   if (route.tab === 'home') return '';
   const current = CENTRE_TABS.includes(route.tab) ? 'centre' : (HOME_AREAS.find((a) => a.tabs.includes(route.tab)) || {}).key || null;
-  return `<nav class="fdonut" aria-label="Go to another part of I Commit!" ${fdPlace()}>${donutSvg({ current })}<span class="fd-grip" title="Drag to move" aria-hidden="true">⠿</span><a class="fd-home" href="#/home">Overview</a></nav>`;
+  let tip = '';
+  try { tip = localStorage.getItem('fdTipSeen') ? '' : `<div class="fd-tip" role="note" aria-label="How the wheel works">
+    <b>This wheel takes you everywhere</b>
+    <ol><li>Tap it to open.</li><li>Tap a slice to go there.</li><li>Tap the middle for This week, and again for the calendar.</li><li>Hold and drag it to move it.</li></ol>
+    <button class="btn primary" data-act="fd-tip-ok">Got it</button></div>`; } catch {}
+  return `${tip}<nav class="fdonut ${tip ? 'hinting' : ''}" aria-label="Go to another part of I Commit!" ${fdPlace()}>${donutSvg({ current })}<span class="fd-grip" title="Drag to move" aria-hidden="true">⠿</span><a class="fd-home" href="#/home">Overview</a></nav>`;
 }
 // Where you've dragged it to (its centre, kept on this device). It's anchored to the nearest corner so
 // it opens towards the middle of the screen.
@@ -5481,8 +5550,7 @@ function focusBarHtml() {
 }
 function focusTick() {
   if (!focusT) { if (/^[▶⏸]/.test(document.title)) document.title = 'I Commit!'; return; }
-  const el = document.querySelector('[data-ftime]');
-  if (el) el.textContent = focusShown();
+  document.querySelectorAll('[data-ftime]').forEach((el) => { el.textContent = focusShown(); });
   document.title = `${focusT.pausedAt ? '⏸' : '▶'} ${focusShown()} · ${focusT.name}`;
   if (focusT.mode === 'down' && !focusT.alerted && !focusT.pausedAt && focusElapsed() >= focusT.target * 60000) {
     focusT.alerted = true; saveFocusT();
@@ -5494,6 +5562,46 @@ function focusTick() {
 }
 setInterval(focusTick, 1000);
 
+// The Focus card on This week: a session that isn't tied to a task. Write what you're doing, start, stop.
+// Today's sessions are listed on the card (kept on this device, and in Supabase when you're signed in).
+let focusLog = [];
+try { focusLog = JSON.parse(localStorage.getItem('focusLog') || '[]').filter((s) => s.day >= addDaysISO(todayISO(), -14)); } catch {}
+const saveFocusLog = () => { try { localStorage.setItem('focusLog', JSON.stringify(focusLog)); } catch {} };
+let focusLogLoaded = null; // the day it was last loaded from Supabase
+async function loadFocusLog() {
+  const day = todayISO();
+  if (!sbUser || !sb || focusLogLoaded === day) return;
+  focusLogLoaded = day;
+  const r = await sb.from('focus_sessions').select('task_name, minutes, started_at').eq('task_id', 'free').eq('day', day).order('started_at');
+  if (r.error) return;
+  const hm = (iso) => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  focusLog = focusLog.filter((s) => s.day !== day).concat(r.data.map((x) => ({ day, at: hm(x.started_at), what: x.task_name, mins: Math.round(+x.minutes) })));
+  saveFocusLog();
+  if (route.tab === 'plan') render();
+}
+function focusCardHtml() {
+  loadFocusLog();
+  const today = todayISO(), list = focusLog.filter((s) => s.day === today), total = list.reduce((a, s) => a + s.mins, 0);
+  let body;
+  if (focusT && focusT.free) body = `<div class="fc-now"><span>${escapeHtml(focusT.name)}</span><b data-ftime>${focusShown()}</b></div>
+    <div class="fc-go"><button class="mini-btn" data-act="focus-pause">${focusT.pausedAt ? 'Resume' : 'Pause'}</button><button class="mini-btn primary-mini" data-act="focus-stop">Stop and save</button></div>`;
+  else if (focusT) body = `<p class="small muted">The timer is running for “${escapeHtml(focusT.name)}”. Stop it to start a new session here.</p>`;
+  else body = `<form data-form="focus-free" class="fc-form" autocomplete="off">
+      <input name="what" maxlength="120" placeholder="What I’m doing" aria-label="What I’m doing">
+      <div class="fc-go"><button class="mini-btn primary-mini" name="m" value="up">Start</button><button class="mini-btn" name="m" value="25">25 min</button><button class="mini-btn" name="m" value="50">50 min</button></div></form>`;
+  return `<aside class="card fcard" data-section="Focus">
+    <div class="card-head"><h2>Focus</h2><span class="hint">${total ? `${fmtMin(total)} today` : ''}</span></div>
+    ${body}
+    ${list.length ? `<ol class="fc-log">${list.slice().reverse().map((s) => `<li><small>${escapeHtml(s.at)}</small><span>${escapeHtml(s.what)}</span><b>${fmtMin(s.mins)}</b></li>`).join('')}</ol>` : ''}
+  </aside>`;
+}
+function startFreeFocus(form, submitter) {
+  if (focusT) return;
+  const what = String(new FormData(form).get('what') || '').trim().slice(0, 120) || 'Focus';
+  const m = submitter && submitter.value, down = m && m !== 'up';
+  focusT = { free: true, id: null, wk: null, i: null, name: what, mode: down ? 'down' : 'up', target: down ? Math.min(600, Math.max(1, +m)) : 0, start: Date.now(), paused: 0, pausedAt: 0, alerted: false };
+  saveFocusT(); render();
+}
 function openFocusSheet(id, wk, i) {
   const c = state.commitments.find((x) => x.id === id);
   if (!c) return;
@@ -5526,7 +5634,20 @@ function openFocusStop() {
   if (!focusT) return;
   if (!focusT.pausedAt) focusT.pausedAt = Date.now();
   saveFocusT(); render();
-  const mins = Math.max(1, Math.round(focusElapsed() / 60000)), it = (state.weeks[focusT.wk] || { items: {} }).items[focusT.id];
+  const mins = Math.max(1, Math.round(focusElapsed() / 60000));
+  if (focusT.free) {
+    openSheet(`<div class="sheet-head"><h3>Focus session</h3></div>
+    <form class="form flat" data-form="focus-stop">
+      <label class="f">What I did<input name="what" maxlength="120" value="${escapeHtml(focusT.name)}"></label>
+      <label class="f">Minutes<input name="min" type="number" inputmode="numeric" min="1" max="1440" value="${mins}" required>
+        <span class="help">Change it if you forgot to stop the timer.</span></label>
+      <button class="btn primary" type="submit">Save</button>
+      <button type="button" class="btn" data-act="focus-resume">Keep going</button>
+      <button type="button" class="btn warn" data-act="focus-discard">Discard this session</button>
+    </form>`, { focusStop: true });
+    return;
+  }
+  const it = (state.weeks[focusT.wk] || { items: {} }).items[focusT.id];
   const finished = it && (it.kind === 'task' ? (it.freq === 'daily' || it.freq === 'periodic' ? it.ticks[focusT.i] : it.done) : false);
   openSheet(`<div class="sheet-head"><h3>${escapeHtml(focusT.name)}</h3></div>
     <form class="form flat" data-form="focus-stop">
@@ -5541,6 +5662,15 @@ function openFocusStop() {
 function saveFocus(form) {
   if (!focusT) return;
   const f = new FormData(form), mins = Math.min(1440, Math.max(1, Math.round(num(f.get('min'), 1))));
+  if (focusT.free) {
+    const t = focusT, what = String(f.get('what') || '').trim().slice(0, 120) || t.name, s = new Date(t.start);
+    focusLog.push({ day: todayISO(), at: `${pad(s.getHours())}:${pad(s.getMinutes())}`, what, mins });
+    saveFocusLog();
+    focusT = null; saveFocusT(); closeSheet(); render();
+    toast(`Saved ${fmtMin(mins)} of focus`);
+    if (sbUser && sb) sb.from('focus_sessions').insert({ task_id: 'free', task_name: what, day: todayISO(), minutes: mins, mode: t.mode, started_at: s.toISOString() }).then(() => {}, () => {});
+    return;
+  }
   const w = getWeek(focusT.wk), it = w && w.items[focusT.id];
   if (it) {
     it.focus = fit7(it.focus, 0).map((n) => num(n));
@@ -5972,10 +6102,14 @@ document.addEventListener('pointercancel', () => { if (pzDrag) { clearInterval(p
 window.addEventListener('resize', () => { if (route.page === 'puzzle' && !pzDrag) layoutPuzzle(); });
 
 // ---- the card on This week, and the Puzzle page
-function puzzleLineHtml() {
-  puzEnsure();
-  const st = puzStatus();
-  return st.tray ? `<a class="wpuzzle" href="#/puzzle">${st.tray} jigsaw piece${st.tray === 1 ? '' : 's'} to place ›</a>` : '';
+function puzzleCardHtml() {
+  const cur = puzEnsure(), st = puzStatus();
+  return `<aside class="card pzcard" data-section="Jigsaw">
+    <div class="card-head"><h2>Jigsaw</h2><span class="hint">${cur.placed.length}/${PUZ_A} placed</span></div>
+    <span class="pz-bar" style="--p:${Math.round((cur.placed.length / PUZ_A) * 100)}%" aria-hidden="true"><i></i></span>
+    <p class="small">${st.tray ? `${st.tray} piece${st.tray === 1 ? '' : 's'} ready to place` : 'No pieces waiting'}${st.waiting ? ` · ${st.waiting} saved for the next jigsaw` : ''}</p>
+    <a class="btn ${st.tray ? 'primary' : ''}" href="#/puzzle">${st.tray ? `Place ${st.tray} piece${st.tray === 1 ? '' : 's'} ›` : 'Open the jigsaw ›'}</a>
+  </aside>`;
 }
 function puzzleSeriesHtml() {
   const rows = puz.series.map((s) => {
@@ -6145,6 +6279,7 @@ document.addEventListener('click', (e) => {
   if (cell) {
     const p = press; press = null;
     if (p && p.key === cell.dataset.cell && (p.fired || p.moved)) return;
+    if (cell.dataset.five) { fiveJump = true; location.hash = '#/buddy'; return; } // written in Our Tree, which ticks it
     const { it, i } = cellRef(cell.dataset.cell);
     if (!it) return;
     if (it.kind === 'task') {
@@ -6186,6 +6321,8 @@ document.addEventListener('click', (e) => {
     case 'tree-tick': if (buddyView) treeTick(btn.dataset.id, !myTicks(buddyView).has(btn.dataset.id)); break;
     case 'tree-task-del': treeRemoveTask(btn.dataset.id); break;
     case 'five-go': goToFive(); break;
+    case 'fd-tip-ok': try { localStorage.setItem('fdTipSeen', '1'); } catch {} render(); break;
+    case 'bar-mode': barMode = btn.dataset.m === 'week' ? 'week' : 'today'; try { localStorage.setItem('barMode', barMode); } catch {} render(); break;
     case 'five-day': openFiveDay(btn.dataset.day); break;
     case 'five-month': fiveMonth = btn.dataset.month; render(); break;
     case 'project-delete': deleteProject(); break;
@@ -6450,6 +6587,7 @@ document.addEventListener('submit', (e) => {
   else if (form === 'buddy-create') createPact(e.target);
   else if (form === 'tree-task') treeAddTask(e.target);
   else if (form === 'five') saveFive(e.target);
+  else if (form === 'focus-free') startFreeFocus(e.target, e.submitter);
   else if (form === 'project') saveProjectForm(e.target);
   else if (form === 'step') saveStep(e.target);
   else if (form === 'step-quick') quickStep(e.target);
@@ -6582,7 +6720,7 @@ let reloadingForUpdate = false;
   }
   if (state.sync.enabled) resetRecordHashes();
   render();
-  syncThenCalendars();
+  syncThenCalendars().finally(ensureFiveRoutine);
   setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, SYNC_POLL_MS);
   refreshBuddy();
   setInterval(() => { if (document.visibilityState === 'visible') refreshBuddy(); }, BUDDY_POLL_MS);
