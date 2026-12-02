@@ -1547,8 +1547,8 @@ body[data-area="apps"]::before { background: radial-gradient(130vmax 70vmax at 5
 
 /* Ribbons round a day's card when it's all done */
 .wday { position: relative; }
-.wday.cheer { animation: wcheer .9s ease-out; }
-@keyframes wcheer { 0% { box-shadow: 0 0 0 0 rgba(159, 216, 166, .0); } 30% { box-shadow: 0 0 0 5px rgba(159, 216, 166, .55); } 100% { box-shadow: 0 0 0 14px rgba(159, 216, 166, 0); } }
+.wday.cheer { animation: wcheer .7s cubic-bezier(.2, .8, .2, 1); }
+@keyframes wcheer { 0% { transform: scale(1); } 35% { transform: scale(1.012); } 100% { transform: scale(1); } }
 .ribbons { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
 .ribbons i { position: absolute; width: 5px; height: 13px; border-radius: 2px 6px; background: var(--c); opacity: 0; transform: translate(-50%, -50%); animation: ribbon 1.35s cubic-bezier(.15, .75, .3, 1) forwards; }
 .ribbons i:nth-child(3n) { width: 4px; height: 16px; border-radius: 6px 1px; }
@@ -1598,14 +1598,13 @@ body.night::before, body.night.gardening::before, body.night[data-area]::before 
   background: var(--grain),
     radial-gradient(2px 2px at 12% 18%, rgba(255, 255, 255, .5), transparent), radial-gradient(1.5px 1.5px at 72% 9%, rgba(255, 255, 255, .45), transparent),
     radial-gradient(1.5px 1.5px at 88% 30%, rgba(255, 255, 255, .35), transparent), radial-gradient(2px 2px at 40% 6%, rgba(255, 255, 255, .4), transparent),
-    radial-gradient(80vmax 50vmax at 70% -10%, rgba(80, 104, 150, .35), rgba(0, 0, 0, 0) 60%),
-    radial-gradient(70vmax 50vmax at 0% 100%, rgba(var(--night-glow, 70, 120, 100), .18), rgba(0, 0, 0, 0) 65%),
-    linear-gradient(#18202b, #121820 80vh);
+    linear-gradient(var(--night-top, #1a2330), #121820 80vh);
 }
-body.night[data-area="routine"] { --night-glow: 170, 90, 120; }
-body.night[data-area="gallery"] { --night-glow: 120, 100, 180; }
-body.night[data-area="academics"] { --night-glow: 80, 120, 180; }
-body.night[data-area="apps"] { --night-glow: 180, 140, 70; }
+body.night[data-area="routine"] { --night-top: #261d24; }
+body.night[data-area="gallery"] { --night-top: #201e2c; }
+body.night[data-area="academics"] { --night-top: #1a2230; }
+body.night[data-area="apps"] { --night-top: #26221a; }
+body.night.gardening { --night-top: #1a241e; }
 body.night .card, body.night .wday, body.night .wweekly, body.night .wstudy, body.night .banner, body.night .pgcard, body.night .harea { background: var(--card); border-color: var(--glass-border); box-shadow: 0 10px 30px -18px rgba(0, 0, 0, .6); }
 body.night .wday.today { background: rgba(217, 189, 99, .12); border-color: rgba(217, 189, 99, .55); }
 body.night .wbox { background: rgba(255, 255, 255, .06); }
