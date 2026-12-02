@@ -68,6 +68,14 @@ final class WebController: NSObject, ObservableObject {
         webView.backgroundColor = .clear
         webView.load(URLRequest(url: Self.home))
         Reminders.shared.openPage = { [weak self] page in self?.go(page) } // tapping a notification
+        Push.shared.deliver = { [weak self] token, env in self?.sendPushToken(token, env) }
+    }
+
+    /// Hands this phone's push address to the page (nativePushToken in app.js saves it to your account).
+    private func sendPushToken(_ token: String, _ env: String) {
+        guard token.allSatisfy(\.isHexDigit), env.allSatisfy(\.isLetter) else { return }
+        let script = "window.__pushToken = { token: '\(token)', env: '\(env)' }; typeof nativePushToken === 'function' && nativePushToken('\(token)', '\(env)')"
+        if !webView.isLoading { webView.evaluateJavaScript(script) } // else didFinish sends it
     }
 
     func go(_ page: String) {
@@ -154,6 +162,7 @@ extension WebController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let script = pageToOpen { pageToOpen = nil; webView.evaluateJavaScript(script) }
+        if let token = Push.shared.token { sendPushToken(token, Push.env) } // after every load, so a reload keeps it
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }

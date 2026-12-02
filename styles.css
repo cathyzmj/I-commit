@@ -1508,3 +1508,6 @@ body[data-area="apps"]::before { background: radial-gradient(130vmax 70vmax at 5
 .island .isl-row > div { display: flex; gap: 6px; flex-wrap: wrap; }
 .island .mini-btn.on { background: #7f9a65; color: #fff; }
 .island .help { margin: 4px 4px 0; }
+
+/* Our tree: "Get Sam's nudges on this phone" (iPhone app, before notifications are allowed) */
+.btn.push-allow { margin-top: 8px; background: rgba(255, 255, 255, .55); color: var(--ink); box-shadow: none; border: 1px dashed rgba(47, 107, 74, .35); }

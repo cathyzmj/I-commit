@@ -1391,11 +1391,37 @@ async function sbSignIn(idToken) {
   return true;
 }
 async function sbSignOut() {
+  if (sb && sbUser && pushDevice) { try { await sb.rpc('push_unregister', { p_token: pushDevice.token }); } catch { /* offline */ } }
+  try { localStorage.removeItem('pushSaved'); } catch {}
   if (sb) { try { await sb.auth.signOut(); } catch { /* offline */ } }
   sbUser = null; myProfile = null; buddyView = null; myInvites = []; calPeople = []; sharedCache.clear(); unsubscribeBuddy();
   projects = null; projectsError = null; projBoards.clear(); acadReset();
 }
 const sbErr = (error) => (error && error.message ? error.message.replace(/^.*?exception:\s*/i, '') : 'Something went wrong.');
+
+// ---------- Notifications from your buddy (iPhone app; supabase/push.sql, server/push.mjs) ----------
+// The iPhone app hands over this phone's push address; it's saved against whoever is signed in (once a day).
+let pushDevice = window.__pushToken || null;
+function nativePushToken(token, env) { pushDevice = { token, env }; savePushDevice(); }
+async function savePushDevice() {
+  if (!pushDevice || !sb || !sbUser) return;
+  const key = `${pushDevice.token}:${sbUser.id}:${todayISO()}`;
+  try { if (localStorage.getItem('pushSaved') === key) return; } catch {}
+  const { error } = await sb.rpc('push_register', { p_token: pushDevice.token, p_env: pushDevice.env, p_platform: 'ios' });
+  if (!error) try { localStorage.setItem('pushSaved', key); } catch {}
+}
+// Asks the server to notify your buddies. Returns { sent, error }; sent is 0 when nobody has the app.
+async function sendNudge(kind) {
+  if (!buddyView || !sb) return { sent: 0 };
+  try {
+    const { data } = await sb.auth.getSession();
+    const token = data.session && data.session.access_token;
+    if (!token) return { sent: 0 };
+    const r = await fetch('/api/nudge', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ pact: buddyView.id, kind }) });
+    const out = await r.json().catch(() => ({}));
+    return { sent: out.sent || 0, error: r.ok || r.status === 503 ? '' : out.error || '' };
+  } catch { return { sent: 0 }; }
+}
 
 // Loads your profile, invites and pact (with members and the last 120 days of ticks).
 async function refreshBuddy() {
@@ -1403,6 +1429,7 @@ async function refreshBuddy() {
   if (!db) return;
   if (!sbUser) { const { data } = await db.auth.getSession(); sbUser = data.session ? data.session.user : null; }
   if (!sbUser) { buddyView = null; myInvites = []; myProfile = null; rerenderBuddy(); return; }
+  savePushDevice();
   try {
     const [prof, inv, mem, people] = await Promise.all([
       db.from('profiles').select('*').eq('id', sbUser.id).maybeSingle(),
@@ -1756,6 +1783,7 @@ async function saveFive(form) {
   fiveDraft = null; fiveSel = null; fiveMonth = null;
   document.activeElement.blur();
   toast('Five things saved');
+  sendNudge('five').then(({ sent }) => { if (sent) toast(`Five things saved · ${p.members.filter((m) => !m.me).map((m) => m.name.split(' ')[0]).join(' & ')} will get a notification`); });
   tickFiveRoutine(day);
   if (day !== todayISO()) await tickFiveFor(p, day); // after midnight but before 2am: it's still yesterday's
   await refreshBuddy(); // buddyAutoTick() then ticks today's task for you
@@ -2195,6 +2223,9 @@ function gardenTasksHtml(p, me, others) {
     <div class="gd-people">${[me, ...others].map((m) => { const d = m.days[today]; return `<div class="gd-person ${d ? 'done' : ''}"><b>${m.me ? 'You' : escapeHtml(m.name)}</b><span>${d ? `All done ${timeOf(d)}${d.n ? ` · “${escapeHtml(d.n)}”` : ''}` : 'Not finished yet'}</span></div>`; }).join('')}</div>
     ${mineToday ? `<form class="inline bnote" data-form="buddy-note"><input name="note" maxlength="140" placeholder="Leave a note, e.g. SHL numerical 14/18" value="${escapeHtml(mineToday.n || '')}"><button class="mini-btn" type="submit">Save note</button></form>` : ''}
     ${waiting.length ? `<button class="btn full" data-act="buddy-nudge">Nudge ${escapeHtml(waiting.map((m) => m.name).join(' & '))} 👀</button>` : ''}
+    ${others.length && nativeBridge() && notifyAllowed !== true ? (notifyAllowed === false
+      ? `<p class="help">Notifications are off for I Commit!, so ${escapeHtml(others[0].name.split(' ')[0])}’s nudges won’t show. Turn them on in Settings → Notifications.</p>`
+      : `<button class="btn full push-allow" data-act="push-allow">Get ${escapeHtml(others[0].name.split(' ')[0])}’s nudges on this phone 🔔</button>`) : ''}
   </section>`;
 }
 function gardenYardHtml(yard, three) {
@@ -3522,7 +3553,7 @@ function nativeNotifyResult(allowed) {
   notifyAllowed = !!allowed;
   sentReminders = '';
   pushDeviceReminders();
-  if (route.page === 'notify' && !typing()) render();
+  if ((route.page === 'notify' || route.tab === 'buddy') && !typing()) render();
 }
 if (nativeBridge()) {
   setInterval(pushDeviceReminders, 15e3);
@@ -6344,8 +6375,16 @@ document.addEventListener('click', (e) => {
     case 'buddy-tick': { const me = buddyView && buddyView.members.find((m) => m.me); buddyAutoDate = null; buddyTick(!(me && me.days[todayISO()])); break; }
     case 'buddy-nudge': {
       const names = buddyView.members.filter((m) => !m.me && !m.days[todayISO()]).map((m) => m.name).join(' & ');
-      shareText(`${names}, our tree needs you today 🌱 Finish today’s tasks so it grows!`, `${location.origin}${location.pathname}#/buddy`); break;
+      btn.disabled = true;
+      sendNudge('nudge').then(({ sent, error }) => {
+        btn.disabled = false;
+        if (sent) toast(`Nudged ${names} 👀`);
+        else if (error) toast(error);
+        else shareText(`${names}, our tree needs you today 🌱 Finish today’s tasks so it grows!`, `${location.origin}${location.pathname}#/buddy`); // no app on their phone yet
+      });
+      break;
     }
+    case 'push-allow': if (nativeBridge()) nativeBridge().postMessage({ type: 'reminders-ask' }); break;
     case 'buddy-leave': leavePact(); break;
     case 'tree-tick': if (buddyView) treeTick(btn.dataset.id, !myTicks(buddyView).has(btn.dataset.id)); break;
     case 'tree-task-del': treeRemoveTask(btn.dataset.id); break;

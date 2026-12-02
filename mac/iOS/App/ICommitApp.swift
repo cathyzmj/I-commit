@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct ICommitApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate // push address (Push.swift)
     @StateObject private var web = WebController()
 
     init() { _ = Reminders.shared } // ready before launch finishes, so a tapped notification is received
