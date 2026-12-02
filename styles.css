@@ -1501,3 +1501,10 @@ body[data-area="apps"]::before { background: radial-gradient(130vmax 70vmax at 5
 .pzcard .pz-bar i { display: block; height: 100%; width: var(--p); background: linear-gradient(90deg, #bfe3d8, #8fcfbb); border-radius: inherit; }
 .pzcard p { margin: 0 4px 10px; }
 .pzcard .btn { display: block; text-align: center; text-decoration: none; }
+
+/* Our Tree: island settings */
+.island .isl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 6px 4px; }
+.island .isl-row > span { font-weight: 650; }
+.island .isl-row > div { display: flex; gap: 6px; flex-wrap: wrap; }
+.island .mini-btn.on { background: #7f9a65; color: #fff; }
+.island .help { margin: 4px 4px 0; }

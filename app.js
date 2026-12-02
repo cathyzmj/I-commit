@@ -1565,6 +1565,7 @@ function treeHistory(p, today = todayISO()) {
   const good = (d) => { const ms = p.members.filter((m) => !m.joined || m.joined <= d); return ms.length > 0 && ms.every((m) => m.days[d]); };
   const yard = [];
   const fresh = () => ({ planted: null, good: 0, missed: 0, ended: null, state: 'seed' });
+  const stageOn = {}; // a day the tree grew -> { k: how many good days it had then, seed }
   let t = fresh();
   const finish = (d, state) => {
     t.ended = d; t.state = state; t.seed = `${p.id}${t.planted}`; t.fruit = treeFruit(t.seed);
@@ -1574,6 +1575,7 @@ function treeHistory(p, today = todayISO()) {
     if (good(d)) {
       if (!t.planted) t.planted = d;
       t.good++; t.missed = 0;
+      stageOn[d] = { k: t.good, seed: `${p.id}${t.planted}` };
       if (t.good >= TREE_DAYS) finish(d, 'fruit');
     } else if (t.planted && d < today) {
       if (++t.missed >= TREE_MISS) finish(d, 'withered');
@@ -1588,7 +1590,7 @@ function treeHistory(p, today = todayISO()) {
     cur.seed = `${p.id}${t.planted || 'next'}`;
     cur.fruit = treeFruit(cur.seed);
   }
-  return { cur, yard, goodToday: good(today) };
+  return { cur, yard, stageOn, goodToday: good(today) };
 }
 async function loadPactTasks(p) { // p.tasks stays null until supabase/tree.sql has been run
   const day = todayISO();
@@ -1796,26 +1798,33 @@ function fiveFormHtml(p, others) {
   </section>`;
 }
 // What the calendar draws on a day.
-function fiveMark(p, day, grown) {
-  if (grown.has(day)) return 'tree';
+// What the calendar draws on a day: the tree as it was that day if it grew (the fruit itself on its last day),
+// otherwise a seed if all of you wrote, or a dot if some of you did.
+const STAGE_DOODLES = ['seed', 'sprout', 'seedling', 'sapling', 'youngtree', 'flowertree', 'budtree'];
+const FRUIT_DOODLE = { 'golden apple': 'apple' };
+function fiveMark(p, day, stageOn) {
+  const s = stageOn[day];
+  if (s) {
+    if (s.k >= TREE_DAYS) { const f = treeFruit(s.seed); return { doodle: FRUIT_DOODLE[f.name] || f.name, says: `the tree grew its fruit: ${f.name}` }; }
+    return { doodle: STAGE_DOODLES[s.k], says: `the tree grew: ${TREE_STAGES[s.k].toLowerCase()}` };
+  }
   const wrote = p.five.days.get(day);
-  if (!wrote) return '';
+  if (!wrote) return { doodle: '', says: 'nothing written' };
   const here = p.members.filter((m) => !m.joined || m.joined <= day);
-  return here.every((m) => wrote.has(m.id)) ? 'both' : 'sprout';
+  return here.every((m) => wrote.has(m.id)) ? { doodle: 'seed', says: 'all of you wrote' } : { doodle: 'dot', says: 'some of you wrote' };
 }
-function fiveCalendarHtml(p, others, yard) {
+function fiveCalendarHtml(p, others, h) {
   if (!p.five) return '';
   const today = todayISO(), month = fiveMonth || today.slice(0, 7), first = `${month}-01`;
   const sel = fiveSel || fiveDay();
-  const grown = new Set(yard.filter((t) => t.state === 'fruit').map((t) => t.ended));
   const months = [TREE_EPOCH.slice(0, 7), ...[...p.five.days.keys()].map((d) => d.slice(0, 7))].sort();
   const prev = addDaysISO(first, -1).slice(0, 7), next = addDaysISO(first, 32).slice(0, 7);
   const count = Number(addDaysISO(`${next}-01`, -1).slice(8));
   const cells = Array.from({ length: count }, (_, i) => {
-    const day = `${month}-${String(i + 1).padStart(2, '0')}`, mark = day <= today ? fiveMark(p, day, grown) : '';
-    const says = { tree: 'a tree finished growing', both: others.length ? 'all of you wrote' : 'written', sprout: 'some of you wrote' }[mark] || 'nothing written';
+    const day = `${month}-${String(i + 1).padStart(2, '0')}`, mark = day <= today ? fiveMark(p, day, h.stageOn) : { doodle: '', says: '' };
+    const says = mark.says || 'nothing written';
     return `<button type="button" class="five-day ${day === today ? 'today' : ''} ${day === sel ? 'sel' : ''}" data-act="five-day" data-day="${day}" ${day > today ? 'disabled' : ''}
-      aria-label="${fmtShort(day)}: ${says}" aria-pressed="${day === sel}"><span>${i + 1}</span><canvas data-crayon="${mark === 'both' ? 'pick' : mark}" data-seed="${p.id}${day}" ${day === today ? 'data-ring="1"' : ''}></canvas></button>`;
+      aria-label="${fmtShort(day)}: ${says}" aria-pressed="${day === sel}"><span>${i + 1}</span><canvas data-crayon="${mark.doodle}" data-seed="${p.id}${day}" ${day === today ? 'data-ring="1"' : ''}></canvas></button>`;
   }).join('');
   const name = fmtDay(parseISO(first), { month: 'long', ...(month.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {}) });
   const rows = p.five.rows[sel] || {}, wrote = p.five.days.get(sel) || new Set();
@@ -1830,7 +1839,7 @@ function fiveCalendarHtml(p, others, yard) {
       </div>
       <canvas class="five-under" data-underline aria-hidden="true"></canvas>
       <div class="five-grid">${DAY_NAMES.map((d) => `<div class="five-dow" aria-hidden="true">${d[0]}</div>`).join('')}${'<div></div>'.repeat(dayIndexOf(first))}${cells}</div>
-      <div class="five-key">${[['apple', others.length ? 'All of you' : 'Written'], ['sprout', 'Some of you'], ['tree', 'Tree grown']].map(([k, l]) => `<div><canvas data-crayon="${k}" data-seed="key" aria-hidden="true"></canvas>${l}</div>`).join('')}</div>
+      <div class="five-key">${[['sapling', 'The tree that day'], ['seed', others.length ? 'All of you wrote' : 'Written'], ...(others.length ? [['dot', 'Some of you']] : [])].map(([k, l]) => `<div><canvas data-crayon="${k}" data-seed="key" aria-hidden="true"></canvas>${l}</div>`).join('')}</div>
     </section>
     <section class="gd-card five-read" data-section="Read" aria-live="polite">
       <div class="card-head"><h2 class="hand">${fmtDay(parseISO(sel), { day: 'numeric', month: 'long' })}</h2><span class="hint">tap a day to read it</span></div>
@@ -2068,10 +2077,28 @@ function inviteLine() {
   return '';
 }
 const has3d = () => !!(window.Garden3D && Garden3D.supported());
+// The island's look: snow from December to February (or always, or never), and a cat and/or a dog.
+let island = { season: 'auto', cat: false, dog: false };
+try { island = { ...island, ...JSON.parse(localStorage.getItem('island') || '{}') }; } catch {}
+const islandWinter = () => (island.season === 'winter' ? true : island.season === 'summer' ? false : [11, 0, 1].includes(new Date().getMonth()));
+function islandHtml() {
+  const chip = (act, val, on, label) => `<button class="mini-btn ${on ? 'on' : ''}" data-act="${act}" data-v="${val}" aria-pressed="${on}">${label}</button>`;
+  return `<section class="gd-card island" data-section="Island">
+    <div class="card-head"><h2>Island</h2></div>
+    <div class="isl-row"><span>Season</span><div>${chip('isl-season', 'auto', island.season === 'auto', 'Follow the date')}${chip('isl-season', 'winter', island.season === 'winter', 'Winter')}${chip('isl-season', 'summer', island.season === 'summer', 'No snow')}</div></div>
+    <div class="isl-row"><span>Pets</span><div>${chip('isl-pet', 'cat', island.cat, 'Cat')}${chip('isl-pet', 'dog', island.dog, 'Dog')}</div></div>
+    <p class="help">Only on this device.</p>
+  </section>`;
+}
+function setIsland(k, v) {
+  if (k === 'season') island.season = v; else island[v] = !island[v];
+  try { localStorage.setItem('island', JSON.stringify(island)); } catch {}
+  render();
+}
 // What the 3D garden shows: the tree's state, who's done, the grown trees and the words on its labels and cards.
 function gardenData() {
   const p = buddyView && sbUser ? buddyView : null;
-  if (!p) return { stage: 4, wilt: false, fruit: '#d9483b', people: { me: false, buddy: null }, yard: [], who: '<b>Our Tree</b><small>Plant a seed together</small>', side: '', places: [], panels: {} };
+  if (!p) return { winter: islandWinter(), pets: island, stage: 4, wilt: false, fruit: '#d9483b', people: { me: false, buddy: null }, yard: [], who: '<b>Our Tree</b><small>Plant a seed together</small>', side: '', places: [], panels: {} };
   const today = todayISO(), h = treeHistory(p), { cur, yard } = h, streak = pactStreak(p);
   const me = p.members.find((m) => m.me) || { days: {} }, buddy = p.members.find((m) => !m.me);
   const others = p.members.filter((m) => !m.me), name = buddy ? buddy.name : '';
@@ -2109,6 +2136,7 @@ function gardenData() {
         : `<h2>Mailbox</h2><p>${escapeHtml(name)} hasn’t finished today yet.</p><button class="g3-go" data-act="buddy-nudge">Nudge ${escapeHtml(name)} 👀</button>`,
   };
   return {
+    winter: islandWinter(), pets: { cat: island.cat, dog: island.dog },
     stage: cur.good, wilt: cur.state === 'wilted', fruit: cur.fruit.color,
     people: { me: !!me.days[today], buddy: buddy ? !!buddy.days[today] : null },
     yard: yard.map((t) => ({ state: t.state, good: t.good, fruit: t.fruit.color, seed: t.seed })),
@@ -2222,8 +2250,9 @@ function buddyTabHtml() {
     <p class="gd-say ${cur.state}">${gardenSay(h)}${!others.length ? ` ${p.invited.length ? `Waiting for ${escapeHtml(p.invited.join(' & '))} to accept; until then your own days grow it.` : 'Invite your buddy below.'}` : ''}</p>
     ${fiveFormHtml(p, others)}
     ${gardenTasksHtml(p, me, others)}
-    ${fiveCalendarHtml(p, others, h.yard)}
+    ${fiveCalendarHtml(p, others, h)}
     ${gardenYardHtml(h.yard, three)}
+    ${three ? islandHtml() : ''}
     <details class="gd-card" data-section="Settings" ${others.length || p.invited.length ? '' : 'open'}>
       <summary><h2>Invite & settings</h2></summary>
       <form class="inline binvite" data-form="buddy-email"><input name="email" type="email" inputmode="email" autocapitalize="off" autocorrect="off" placeholder="Invite by Gmail, e.g. han@gmail.com"><button class="btn primary" type="submit">Invite</button></form>
@@ -6321,6 +6350,8 @@ document.addEventListener('click', (e) => {
     case 'tree-tick': if (buddyView) treeTick(btn.dataset.id, !myTicks(buddyView).has(btn.dataset.id)); break;
     case 'tree-task-del': treeRemoveTask(btn.dataset.id); break;
     case 'five-go': goToFive(); break;
+    case 'isl-season': setIsland('season', btn.dataset.v); break;
+    case 'isl-pet': setIsland('pet', btn.dataset.v); break;
     case 'fd-tip-ok': try { localStorage.setItem('fdTipSeen', '1'); } catch {} render(); break;
     case 'bar-mode': barMode = btn.dataset.m === 'week' ? 'week' : 'today'; try { localStorage.setItem('barMode', barMode); } catch {} render(); break;
     case 'five-day': openFiveDay(btn.dataset.day); break;

@@ -59,39 +59,80 @@ class Mesh {
 
 // ---------------------------------------------------------------- the garden
 const R = 12.5;
+let SNOW = false; // set while a winter scene is built
+const WHITE = '#f4f7f7', WHITE2 = '#e6edef';
 const LEAF = ['#6f8c4a', '#5f7c41', '#82a057', '#759352'], HERO = ['#93b64e', '#7fa443', '#a6c65c', '#89ad4a'], DRY = ['#b8a25a', '#a28a49', '#c6b06b', '#ab9350'];
-function pine(m, x, z, s) { m.at(x, 0, z, 0, s); m.prism([0, 0, 0], 0.16, 0.13, 0.5, 6, '#8a6446'); m.sway = 0.4; [[0.85, 0.4], [0.68, 1.0], [0.5, 1.55]].forEach(([r, y], i) => m.prism([0, y, 0], r, 0, 1.0, 7, ['#4f6b3d', '#587645', '#63814c'][i], { spin: i })); m.sway = 0; m.end(); }
+function pine(m, x, z, s) { m.at(x, 0, z, 0, s); m.prism([0, 0, 0], 0.16, 0.13, 0.5, 6, '#8a6446'); m.sway = 0.4; [[0.85, 0.4], [0.68, 1.0], [0.5, 1.55]].forEach(([r, y], i) => { m.prism([0, y, 0], r, 0, 1.0, 7, ['#4f6b3d', '#587645', '#63814c'][i], { spin: i }); if (SNOW) m.prism([0, y + 0.45, 0], r * 0.56, 0, 0.56, 7, WHITE, { spin: i }); }); m.sway = 0; m.end(); }
 function roundTree(m, x, z, s, kind) {
   m.at(x, 0, z, x, s); m.prism([0, 0, 0], 0.19, 0.12, 1.0, 6, '#8a6446'); m.sway = 0.5;
-  const cols = kind === 'blossom' ? ['#f0aebb', '#f6c1ca', '#e99cac'] : ['#6f8c4a', '#7e9a55', '#617f43'];
+  const cols = kind === 'blossom' && !SNOW ? ['#f0aebb', '#f6c1ca', '#e99cac'] : ['#6f8c4a', '#7e9a55', '#617f43'];
   m.blob([0, 1.55, 0], 0.82, cols[0], `${x}a`); m.blob([-0.45, 1.25, 0.2], 0.5, cols[1], `${z}b`); m.blob([0.46, 1.35, -0.15], 0.52, cols[2], `${x}${z}c`); m.blob([0.05, 2.15, 0], 0.46, cols[1], 'd');
+  if (SNOW) { m.blob([0, 1.98, 0], 0.66, WHITE, `${x}s`, { sy: 0.5 }); m.blob([0.05, 2.42, 0], 0.4, WHITE, `${z}s`, { sy: 0.55 }); }
   m.sway = 0; m.end();
 }
-function bush(m, x, z, s) { m.sway = 0.3; m.blob([x, 0.28 * s, z], 0.42 * s, '#6f8c4a', `bush${x}`, { sy: 0.8 }); m.blob([x + 0.35 * s, 0.2 * s, z + 0.1], 0.28 * s, '#82a057', `bush2${z}`, { sy: 0.8 }); m.sway = 0; }
-function flowers(m, x, z, col, seed) { const q = rng(seed); for (let i = 0; i < 14; i++) { const fx = x + (q() - 0.5) * 1.5, fz = z + (q() - 0.5) * 1.5; m.sway = 0.5; m.prism([fx, 0, fz], 0.025, 0.02, 0.2 + q() * 0.1, 4, '#6d8a47'); m.blob([fx, 0.28, fz], 0.075, i % 4 ? col : '#fdf6e3', `${seed}${i}`); } m.sway = 0; }
-function tuft(m, x, z, seed) { const q = rng(seed); m.sway = 0.6; for (let i = 0; i < 4; i++) m.prism([x + (q() - 0.5) * 0.2, 0, z + (q() - 0.5) * 0.2], 0.05, 0, 0.18 + q() * 0.14, 3, '#7f9a55', { lean: [(q() - 0.5) * 0.12, (q() - 0.5) * 0.12] }); m.sway = 0; }
+function bush(m, x, z, s) { m.sway = 0.3; m.blob([x, 0.28 * s, z], 0.42 * s, '#6f8c4a', `bush${x}`, { sy: 0.8 }); m.blob([x + 0.35 * s, 0.2 * s, z + 0.1], 0.28 * s, '#82a057', `bush2${z}`, { sy: 0.8 }); if (SNOW) m.blob([x, 0.46 * s, z], 0.34 * s, WHITE, `bushs${x}`, { sy: 0.5 }); m.sway = 0; }
+function flowers(m, x, z, col, seed) { if (SNOW) { m.blob([x, 0.02, z], 0.7, WHITE2, `drift${seed}`, { sy: 0.22, jit: 0.25 }); return; } const q = rng(seed); for (let i = 0; i < 14; i++) { const fx = x + (q() - 0.5) * 1.5, fz = z + (q() - 0.5) * 1.5; m.sway = 0.5; m.prism([fx, 0, fz], 0.025, 0.02, 0.2 + q() * 0.1, 4, '#6d8a47'); m.blob([fx, 0.28, fz], 0.075, i % 4 ? col : '#fdf6e3', `${seed}${i}`); } m.sway = 0; }
+function tuft(m, x, z, seed) { if (SNOW && seed.length % 3) return; const q = rng(seed); m.sway = 0.6; for (let i = 0; i < 4; i++) m.prism([x + (q() - 0.5) * 0.2, 0, z + (q() - 0.5) * 0.2], 0.05, 0, 0.18 + q() * 0.14, 3, '#7f9a55', { lean: [(q() - 0.5) * 0.12, (q() - 0.5) * 0.12] }); m.sway = 0; }
 function lamp(m, x, z) { m.prism([x, 0, z], 0.07, 0.06, 1.15, 6, '#3f463c'); m.box([x, 1.15, z], 0.3, 0.26, 0.3, '#ffe7a8'); m.prism([x, 1.41, z], 0.27, 0, 0.2, 4, '#3f463c', { spin: Math.PI / 4 }); }
 function bench(m, x, z, r) { m.at(x, 0, z, r); m.box([0, 0.32, 0], 1.3, 0.1, 0.42, '#b5835a'); m.box([0, 0.55, -0.2], 1.3, 0.3, 0.07, '#b5835a'); for (const a of [-0.55, 0.55]) m.box([a, 0, 0], 0.1, 0.32, 0.34, '#6f4d35'); m.end(); }
 function cottage(m, x, z, r) {
   m.at(x, 0, z, r);
-  m.box([0, 0, 0], 3.3, 0.16, 2.7, '#cfc3a4'); m.box([0, 0.16, 0], 2.8, 1.6, 2.2, '#ece3ca'); m.roof([0, 1.76, 0], 3.3, 1.35, 2.85, '#c97352', '#ece3ca');
+  m.box([0, 0, 0], 3.3, 0.16, 2.7, '#cfc3a4'); m.box([0, 0.16, 0], 2.8, 1.6, 2.2, '#ece3ca'); m.roof([0, 1.76, 0], 3.3, 1.35, 2.85, SNOW ? WHITE : '#c97352', '#ece3ca');
   m.box([0.75, 2.2, -0.45], 0.36, 1.0, 0.36, '#b98a6a', '#8f6a50');
   m.box([0.2, 0.16, 1.11], 0.55, 1.02, 0.06, '#8a5c3d'); m.blob([0.36, 0.68, 1.17], 0.05, '#f3d27a', 'knob');
   for (const a of [-0.8, 1.0]) { m.box([a, 0.78, 1.11], 0.55, 0.5, 0.05, '#f6f1df'); m.box([a, 0.82, 1.14], 0.45, 0.42, 0.03, '#9cc3c4'); m.box([a, 0.66, 1.2], 0.66, 0.13, 0.2, '#8a5c3d'); for (let i = 0; i < 4; i++) m.blob([a - 0.23 + i * 0.15, 0.85, 1.22], 0.07, ['#f09ab0', '#f6c453', '#b79be0'][i % 3], `wb${a}${i}`); }
   m.box([-1.41, 0.7, 0], 0.05, 0.55, 0.6, '#9cc3c4'); m.box([0.2, 0, 1.5], 0.9, 0.1, 0.45, '#dcd0b2'); m.end();
 }
 function pond(m, x, z) {
-  m.prism([x, 0, z], 1.75, 1.7, 0.2, 14, '#d9cfb4', { top: '#ded5bc' }); m.prism([x, 0.2, z], 1.45, 1.45, 0.015, 14, '#a8d3cb', { top: '#a8d3cb' });
+  const water = SNOW ? '#d7ebf1' : '#a8d3cb'; // frozen in winter
+  m.prism([x, 0, z], 1.75, 1.7, 0.2, 14, '#d9cfb4', { top: SNOW ? WHITE : '#ded5bc' }); m.prism([x, 0.2, z], 1.45, 1.45, 0.015, 14, water, { top: water });
   for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; m.blob([x + Math.cos(a) * 1.65, 0.2, z + Math.sin(a) * 1.65], 0.22, i % 2 ? '#cfc6ad' : '#c1b89f', `stone${i}`, { sy: 0.65 }); }
+  if (SNOW) return;
   for (const [dx, dz] of [[-0.5, 0.3], [0.55, -0.25], [0.2, 0.7]]) m.prism([x + dx, 0.215, z + dz], 0.24, 0.24, 0.03, 8, '#6f9a55');
   m.blob([x - 0.5, 0.3, z + 0.3], 0.09, '#f6c1ca', 'lily');
 }
 function arch(m, x, z, r) {
   m.at(x, 0, z, r); for (const a of [-1.05, 1.05]) { m.box([a, 0, 0], 0.4, 0.18, 0.4, '#b9ac8d'); m.box([a, 0.18, 0], 0.28, 1.5, 0.28, '#d8cdb0'); }
-  for (let i = 0; i <= 8; i++) { const t = Math.PI * (i / 8); m.box([-Math.cos(t) * 1.05, 1.52 + Math.sin(t) * 0.7, 0], 0.34, 0.24, 0.3, '#e2d8bd'); if (i % 2) m.blob([-Math.cos(t) * 1.05, 1.82 + Math.sin(t) * 0.7, 0], 0.17, '#f0aebb', `ar${i}`); }
+  for (let i = 0; i <= 8; i++) { const t = Math.PI * (i / 8); m.box([-Math.cos(t) * 1.05, 1.52 + Math.sin(t) * 0.7, 0], 0.34, 0.24, 0.3, '#e2d8bd'); if (i % 2) m.blob([-Math.cos(t) * 1.05, 1.82 + Math.sin(t) * 0.7, 0], 0.17, SNOW ? WHITE : '#f0aebb', `ar${i}`); }
   m.end();
 }
 function mailbox(m, x, z, r) { m.at(x, 0, z, r); m.box([0, 0, 0], 0.14, 0.75, 0.14, '#8a6446'); m.box([0, 0.75, 0], 0.55, 0.36, 0.8, '#c9523f'); m.prism([0, 1.11, 0], 0.3, 0.2, 0.1, 6, '#c9523f'); m.box([0.31, 0.95, -0.1], 0.04, 0.4, 0.06, '#f3d27a'); m.box([0.31, 1.25, -0.02], 0.04, 0.14, 0.2, '#f3d27a'); m.box([0, 0.82, 0.41], 0.36, 0.2, 0.02, '#a63f30'); m.end(); }
+// a snowman by the front path in winter
+function snowman(m, x, z) {
+  m.blob([x, 0.5, z], 0.56, WHITE, 'sm1', { sub: 1, jit: 0.05 }); m.blob([x, 1.22, z], 0.4, WHITE, 'sm2', { sub: 1, jit: 0.05 }); m.blob([x, 1.78, z], 0.29, WHITE, 'sm3', { sub: 1, jit: 0.04 });
+  m.prism([x, 1.58, z], 0.3, 0.3, 0.1, 10, '#c9523f'); m.box([x + 0.2, 1.3, z + 0.18], 0.12, 0.3, 0.06, '#c9523f');
+  m.prism([x, 1.76, z + 0.24], 0.05, 0, 0.02, 6, '#ef8a3a', { lean: [0, 0.3] }); // carrot nose, pointing forward
+  for (const a of [-0.1, 0.1]) m.blob([x + a, 1.86, z + 0.25], 0.035, '#2c2a28', `sme${a}`);
+  for (const y of [1.1, 1.25, 1.4]) m.blob([x, y, z + 0.39], 0.035, '#2c2a28', `smb${y}`);
+  m.prism([x - 0.36, 1.25, z], 0.03, 0.02, 0.6, 4, '#6f4d35', { lean: [-0.45, 0.05] }); m.prism([x + 0.36, 1.25, z], 0.03, 0.02, 0.6, 4, '#6f4d35', { lean: [0.45, 0.05] });
+  m.prism([x, 2.0, z], 0.2, 0.2, 0.06, 10, '#2f3b4a'); m.prism([x, 2.06, z], 0.14, 0.14, 0.26, 10, '#2f3b4a');
+}
+// one person at the origin, facing +z (the shader turns and moves them)
+function personMesh(shirt, hair, done) { const m = new Mesh(); person(m, 0, 0, 0, shirt, hair, done); return m; }
+function catMesh() {
+  const m = new Mesh(), fur = '#dba56a', dark = '#b8834a';
+  for (const [x, z] of [[-0.11, 0.15], [0.11, 0.15], [-0.11, -0.16], [0.11, -0.16]]) m.prism([x, 0, z], 0.055, 0.05, 0.24, 5, fur);
+  m.blob([0, 0.33, -0.1], 0.22, fur, 'cb1', { sy: 0.8, jit: 0.04 }); m.blob([0, 0.34, 0.1], 0.21, fur, 'cb2', { sy: 0.8, jit: 0.04 });
+  m.blob([0, 0.55, 0.3], 0.18, fur, 'ch', { jit: 0.03, sub: 1 });
+  for (const a of [-0.09, 0.09]) { m.prism([a, 0.66, 0.29], 0.07, 0, 0.15, 3, dark, { spin: 0.5 }); m.box([a * 0.8, 0.58, 0.46], 0.04, 0.045, 0.02, '#2c2a28'); }
+  m.blob([0, 0.52, 0.47], 0.025, '#e58fa0', 'cn');
+  m.sway = 1.2; m.prism([0, 0.36, -0.3], 0.045, 0.03, 0.5, 5, dark, { lean: [0, -0.18] }); m.sway = 0;
+  return m;
+}
+function dogMesh() {
+  const m = new Mesh(), fur = '#b27b4e', light = '#ecd7b6', dark = '#6e4b30';
+  for (const [x, z] of [[-0.13, 0.17], [0.13, 0.17], [-0.13, -0.19], [0.13, -0.19]]) m.prism([x, 0, z], 0.065, 0.06, 0.28, 5, fur);
+  m.blob([0, 0.38, -0.12], 0.26, fur, 'db1', { sy: 0.82, jit: 0.04 }); m.blob([0, 0.39, 0.12], 0.25, fur, 'db2', { sy: 0.82, jit: 0.04 });
+  m.blob([0, 0.66, 0.36], 0.21, fur, 'dh', { jit: 0.03, sub: 1 }); m.blob([0, 0.6, 0.54], 0.11, light, 'ds', { jit: 0.02 }); m.blob([0, 0.63, 0.64], 0.04, '#2c2a28', 'dn');
+  for (const a of [-0.17, 0.17]) { m.blob([a, 0.62, 0.32], 0.09, dark, `de${a}`, { sy: 1.7 }); m.box([a * 0.45, 0.7, 0.55], 0.04, 0.05, 0.02, '#2c2a28'); }
+  m.sway = 2.2; m.prism([0, 0.44, -0.36], 0.05, 0.03, 0.32, 5, fur, { lean: [0, -0.22] }); m.sway = 0;
+  return m;
+}
+function snowMesh() { // flakes in a tall cylinder over the island; drawn twice, falling, so it never runs out
+  const m = new Mesh(), q = rng('snow');
+  for (let i = 0; i < 170; i++) { const a = q() * Math.PI * 2, d = Math.sqrt(q()) * (R + 2); m.blob([Math.cos(a) * d, q() * 14, Math.sin(a) * d], 0.05 + q() * 0.035, '#ffffff', `f${i % 7}`, { jit: 0.2 }); }
+  return m;
+}
 function person(m, x, z, r, shirt, hair, done) {
   m.at(x, 0, z, r); for (const a of [-0.12, 0.12]) m.box([a, 0, 0], 0.17, 0.34, 0.2, '#4c5a73');
   m.prism([0, 0.32, 0], 0.3, 0.22, 0.56, 7, shirt); m.blob([0, 1.12, 0], 0.27, '#f1c9a2', 'head', { jit: 0.03, sub: 1 }); m.blob([0, 1.22, -0.06], 0.29, hair, 'hair', { sy: 0.85, jit: 0.08, sub: 1 });
@@ -103,18 +144,19 @@ const SPOT = { tree: [0, 0], cottage: [-6.6, -5.2], yard: [6.3, -5.6], box: [6.7
 const GIFT = [5.0, 3.5];
 function ground(m) {
   // grass, rim, soil and hanging rock
-  m.prism([0, -0.5, 0], R, R, 0.5, 44, '#8ea365', { top: '#a6ba7f' });
+  m.prism([0, -0.5, 0], R, R, 0.5, 44, SNOW ? '#dfe6e6' : '#8ea365', { top: SNOW ? '#eef2f1' : '#a6ba7f' });
   m.prism([0, -0.72, 0], R * 0.985, R * 0.99, 0.22, 44, '#d4b98c');
   m.prism([0, -2.4, 0], R * 0.7, R * 0.965, 1.7, 17, '#a9764f');
   m.prism([0, -4.4, 0], R * 0.3, R * 0.7, 2.0, 11, '#946746', { spin: 0.4 });
   m.prism([0, -6.0, 0], 0.2, R * 0.3, 1.6, 7, '#7f5a3e', { spin: 0.9 });
   const q = rng('rocks'); for (let i = 0; i < 14; i++) { const a = q() * Math.PI * 2, d = R * (0.35 + q() * 0.45); m.blob([Math.cos(a) * d, -2.2 - (1 - d / R) * 4 - q() * 0.4, Math.sin(a) * d], 0.5 + q() * 0.6, i % 2 ? '#8a6244' : '#9c7050', `hang${i}`, { jit: 0.3 }); }
   // softer patches of grass
-  for (let i = 0; i < 26; i++) { const a = q() * Math.PI * 2, d = Math.sqrt(q()) * R * 0.85; m.prism([Math.cos(a) * d, 0.001 + i * 0.0001, Math.sin(a) * d], 0.6 + q() * 1.1, 0.6, 0.004, 6, i % 2 ? '#a1b678' : '#b0c386', { spin: q() }); }
+  for (let i = 0; i < 26; i++) { const a = q() * Math.PI * 2, d = Math.sqrt(q()) * R * 0.85; m.prism([Math.cos(a) * d, 0.001 + i * 0.0001, Math.sin(a) * d], 0.6 + q() * 1.1, 0.6, 0.004, 6, SNOW ? (i % 2 ? '#f7f9f9' : '#e3eaeb') : i % 2 ? '#a1b678' : '#b0c386', { spin: q() }); }
 }
 const stones = (m, pts, seed) => { const q = rng(seed); pts.forEach(([x, z]) => m.prism([x + (q() - 0.5) * 0.12, 0.01, z + (q() - 0.5) * 0.12], 0.3 + q() * 0.06, 0.27, 0.07, 7, '#e3d9bc', { top: '#f0e8d0', spin: q() * 3 })); };
 const line = (a, b, step = 0.72) => { const d = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.floor(d / step); return Array.from({ length: n }, (_, i) => { const t = (i + 0.5) / n; return [a[0] + (b[0] - a[0]) * t + Math.sin(t * Math.PI) * 0.35, a[1] + (b[1] - a[1]) * t]; }); };
-function buildScene({ me = false, buddy = null, yard = [] } = {}) {
+function buildScene({ yard = [], winter = false } = {}) {
+  SNOW = winter;
   const m = new Mesh();
   ground(m);
   // the ring path round the tree, and paths out to each place
@@ -140,7 +182,7 @@ function buildScene({ me = false, buddy = null, yard = [] } = {}) {
   const [bx, bz] = SPOT.box;
   m.prism([bx, 0, bz], 1.7, 1.7, 0.2, 8, '#d9cfb4', { top: '#ece3ca' });
   for (let i = 0; i < 8; i += 2) { const a = (i / 8) * Math.PI * 2 + 0.39; m.box([bx + Math.cos(a) * 1.35, 0.2, bz + Math.sin(a) * 1.35], 0.16, 1.9, 0.16, '#f2ead4'); }
-  m.prism([bx, 2.1, bz], 1.95, 1.85, 0.14, 8, '#f2ead4'); m.prism([bx, 2.24, bz], 1.85, 0, 1.15, 8, '#c97352'); m.blob([bx, 3.45, bz], 0.14, '#f3d27a', 'finial');
+  m.prism([bx, 2.1, bz], 1.95, 1.85, 0.14, 8, '#f2ead4'); m.prism([bx, 2.24, bz], 1.85, 0, 1.15, 8, SNOW ? WHITE : '#c97352'); m.blob([bx, 3.45, bz], 0.14, '#f3d27a', 'finial');
   mailbox(m, SPOT.mail[0], SPOT.mail[1], -0.5);
   arch(m, 0, 10.6, 0);
   bench(m, -2.6, 5.4, 0.5); bench(m, 5.2, -1.2, -1.3);
@@ -161,11 +203,11 @@ function buildScene({ me = false, buddy = null, yard = [] } = {}) {
   for (const [x, z, s] of [[-5, -2.6, 1], [-8.6, -5.4, 1.2], [1.6, -6.4, 0.9], [-2, 7.2, 0.8], [4.8, 8.6, 1.1], [9.6, -2.6, 1], [-7.6, 0.6, 0.8], [6.1, 5.1, 0.7]]) bush(m, x, z, s);
   for (let i = 0; i < 340; i++) { const a = q() * Math.PI * 2, d = Math.sqrt(q()) * R * 0.95, x = Math.cos(a) * d, z = Math.sin(a) * d; if (Math.abs(d - 4.2) > 0.55 && Math.hypot(x - SPOT.pond[0], z - SPOT.pond[1]) > 2.1 && Math.hypot(x - bx, z - bz) > 2 && Math.hypot(x - SPOT.cottage[0], z - SPOT.cottage[1]) > 2.4) tuft(m, x, z, `t${i}`); }
   for (const [x, z, r] of [[-9, 3.8, 0.4], [3.6, -9, 0.5], [9.8, 3.8, 0.35], [-4.5, 5.4, 0.28]]) m.blob([x, r * 0.5, z], r, '#bdb49d', `rk${x}`, { sy: 0.7, jit: 0.3 });
-  // the two of you
-  person(m, -1.9, 3.1, 2.65, '#e08a6a', '#4a3426', me); if (buddy !== null) person(m, 1.9, 3.1, -2.65, '#7d9fd0', '#2c2620', buddy);
+  if (SNOW) snowman(m, -4.5, 7.1);
   // the raised bed the tree grows in
-  m.prism([0, 0, 0], 2.05, 1.95, 0.34, 18, '#d9cfb4', { top: '#e6dcc2' }); m.prism([0, 0.34, 0], 1.66, 1.66, 0.03, 18, '#9db574', { top: '#9db574' });
-  flowers(m, -0.8, 0.5, '#f19db3', 'bed1'); flowers(m, 0.8, -0.5, '#f6c453', 'bed2'); flowers(m, 0.4, 0.8, '#b79be0', 'bed3');
+  m.prism([0, 0, 0], 2.05, 1.95, 0.34, 18, '#d9cfb4', { top: '#e6dcc2' }); m.prism([0, 0.34, 0], 1.66, 1.66, 0.03, 18, SNOW ? '#eef2f1' : '#9db574', { top: SNOW ? '#eef2f1' : '#9db574' });
+  if (!SNOW) { flowers(m, -0.8, 0.5, '#f19db3', 'bed1'); flowers(m, 0.8, -0.5, '#f6c453', 'bed2'); flowers(m, 0.4, 0.8, '#b79be0', 'bed3'); }
+  SNOW = false;
   return m;
 }
 // the tree itself, at any stage from seed (0) to fruit (7)
@@ -216,13 +258,14 @@ function cloudMesh(seed, s) { const m = new Mesh(); [[0, 0, 0, 0.9], [0.9, -0.12
 // ---------------------------------------------------------------- the hero the app mounts
 const VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec3 aCol; layout(location=3) in float aSway;
-uniform mat4 uVP, uLight; uniform vec3 uOffset; uniform float uTime;
+uniform mat4 uVP, uLight; uniform vec3 uOffset; uniform float uTime, uYaw;
 out vec3 vNor, vCol; out vec4 vShadow;
+vec3 turn(vec3 v) { float c = cos(uYaw), s = sin(uYaw); return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); }
 void main() {
-  vec3 p = aPos + uOffset;
+  vec3 p = turn(aPos) + uOffset;
   p.x += sin(uTime * 1.4 + aPos.z * 0.8 + aPos.y) * aSway * 0.05;
   p.z += cos(uTime * 1.1 + aPos.x * 0.7) * aSway * 0.035;
-  vNor = aNor; vCol = aCol; vShadow = uLight * vec4(p, 1.0); gl_Position = uVP * vec4(p, 1.0);
+  vNor = turn(aNor); vCol = aCol; vShadow = uLight * vec4(p, 1.0); gl_Position = uVP * vec4(p, 1.0);
 }`;
 const FS = `#version 300 es
 precision highp float; precision highp sampler2DShadow;
@@ -279,7 +322,7 @@ function createHero() {
     for (const [type, code] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const sh = gl.createShader(type); gl.shaderSource(sh, code); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); gl.attachShader(p, sh); }
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    const u = {}; for (const n of ['uVP', 'uLight', 'uOffset', 'uTime', 'uShadow', 'uDir', 'uTaps']) u[n] = gl.getUniformLocation(p, n);
+    const u = {}; for (const n of ['uVP', 'uLight', 'uOffset', 'uTime', 'uYaw', 'uShadow', 'uDir', 'uTaps']) u[n] = gl.getUniformLocation(p, n);
     return { p, u };
   };
   const main = program(VS, FS), depth = program(VS, DFS);
@@ -301,7 +344,7 @@ function createHero() {
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cam = { target: [...HOME.target], dist: HOME.dist, yaw: -0.45, pitch: HOME.pitch };
   let goal = { target: [...HOME.target], dist: HOME.dist, pitch: HOME.pitch, yaw: 0.18 };
-  let data = null, world = null, tree = null, gift = null, petals = null, worldSig = '', treeSig = '', viewKey = null, tags = [], running = false, onScreen = true, last = 0, dead = false;
+  let data = null, world = null, tree = null, gift = null, petals = null, snow = null, walkers = [], walkSig = '', worldSig = '', treeSig = '', viewKey = null, tags = [], running = false, onScreen = true, last = 0, dead = false;
 
   function visit(key) {
     const p = PLACES[key];
@@ -325,8 +368,23 @@ function createHero() {
 
   function update(next) {
     data = next;
-    const ws = JSON.stringify([data.people, data.yard.map((t) => [t.state, t.good, t.fruit, t.seed])]);
-    if (ws !== worldSig) { worldSig = ws; world = upload(buildScene({ me: data.people.me, buddy: data.people.buddy, yard: data.yard }), world); }
+    const winter = !!data.winter, pets = data.pets || {};
+    const ws = JSON.stringify([winter, data.yard.map((t) => [t.state, t.good, t.fruit, t.seed])]);
+    if (ws !== worldSig) {
+      worldSig = ws; world = upload(buildScene({ yard: data.yard, winter }), world);
+      if (snow) { gl.deleteBuffer(snow.buf); gl.deleteVertexArray(snow.vao); snow = null; }
+      if (winter) snow = upload(snowMesh());
+    }
+    const wk = JSON.stringify([data.people, !!pets.cat, !!pets.dog]);
+    if (wk !== walkSig) { // who walks round the path: you, your buddy, and the pets you picked (each pet follows one of you)
+      walkSig = wk;
+      for (const w of walkers) { gl.deleteBuffer(w.gpu.buf); gl.deleteVertexArray(w.gpu.vao); }
+      const two = data.people.buddy !== null;
+      walkers = [{ gpu: upload(personMesh('#e08a6a', '#4a3426', data.people.me)), a0: 2.12, dir: 1, lag: 0 }];
+      if (two) walkers.push({ gpu: upload(personMesh('#7d9fd0', '#2c2620', data.people.buddy)), a0: 1.02, dir: -1, lag: 0 });
+      if (pets.cat) walkers.push({ gpu: upload(catMesh()), a0: 2.12, dir: 1, lag: 0.34, pet: true });
+      if (pets.dog) walkers.push(two ? { gpu: upload(dogMesh()), a0: 1.02, dir: -1, lag: 0.36, pet: true } : { gpu: upload(dogMesh()), a0: 2.12, dir: 1, lag: pets.cat ? 0.66 : 0.34, pet: true });
+    }
     const ts = JSON.stringify([data.stage, data.wilt, data.fruit]);
     if (ts !== treeSig) {
       treeSig = ts;
@@ -386,8 +444,15 @@ function createHero() {
       gl.useProgram(prog.p);
       gl.uniformMatrix4fv(prog.u.uVP, false, matrix); gl.uniformMatrix4fv(prog.u.uLight, false, lightVP); gl.uniform1f(prog.u.uTime, still ? 0 : t);
       if (prog === main) { gl.uniform3fv(prog.u.uDir, SUN); gl.uniform1i(prog.u.uShadow, 0); gl.uniform1i(prog.u.uTaps, narrow ? 1 : 2); }
-      const one = (m, o = [0, 0, 0]) => { if (!m) return; gl.uniform3fv(prog.u.uOffset, o); gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); };
+      const one = (m, o = [0, 0, 0], yaw = 0) => { if (!m) return; gl.uniform3fv(prog.u.uOffset, o); gl.uniform1f(prog.u.uYaw, yaw); gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); };
       one(world); one(tree); one(gift);
+      for (const w of walkers) { // round the stone ring: walk for 11 s, stand for 5 s
+        const tt = still ? 0 : t, cyc = 16, go = 11, r = tt % cyc, f = Math.floor(tt / cyc) * go + Math.min(r, go), moving = !still && r < go;
+        const a = w.a0 + w.dir * (f * 0.085 - w.lag), x = Math.cos(a) * 4.2, z = Math.sin(a) * 4.2;
+        const bob = moving ? Math.abs(Math.sin(t * (w.pet ? 11 : 7))) * (w.pet ? 0.05 : 0.07) : 0;
+        one(w.gpu, [x, bob, z], w.dir > 0 ? -a : Math.PI - a);
+      }
+      if (snow && !still && prog === main) { const y0 = -((t * 0.55) % 14); one(snow, [Math.sin(t * 0.2) * 0.6, y0, 0]); one(snow, [Math.sin(t * 0.2) * 0.6, y0 + 14, 0]); }
       if (petals && !still) for (let i = 0; i < 2; i++) one(petals, [Math.sin(t * 0.4 + i * 3) * 0.7, 4.6 - ((t * 0.5 + i * 2.4) % 4.4), Math.cos(t * 0.3 + i) * 0.5]);
       for (const c of clouds) one(c.gpu, [c.x + Math.sin(still ? 0 : t * 0.09 + c.ph) * 2.2, c.y + Math.sin(still ? 0 : t * 0.5 + c.ph) * 0.25, c.z]);
     };
