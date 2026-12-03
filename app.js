@@ -1199,11 +1199,11 @@ function appsTabHtml() {
         title: 'Applications',
         right: (live ? '<button class="icon-btn" data-act="apps-refresh" aria-label="Refresh from Notion">↻</button>' : '') + menuBtn,
       })}
-    </header>
-    <div class="btn-row apps-add"><button class="btn primary" data-act="app-new">+ Add application</button></div>`;
+    </header>`;
   const items = allApps();
   const warn = live && A.error && !A.setup ? `<section class="card"><p class="small pad err">⚠️ ${escapeHtml(A.error)}</p></section>` : '';
-  const top = header + (live && A.setup ? appsSetupHtml() : '') + warn + appsMonthHtml(appEvents({ tracker: true }));
+  const add = '<div class="btn-row apps-add"><button class="btn primary" data-act="app-new">+ Add application</button></div>';
+  const top = header + (live && A.setup ? appsSetupHtml() : '') + warn + appsMonthHtml(appEvents({ tracker: true })) + add;
   if (!items.length) return top + '<section class="card empty"><p>No applications yet. Add your first one, or bring in your Notion tracker below.</p></section>' + appsNotionHtml(true);
 
   const withPhase = items.map((a) => ({ a, phase: appPhase(a, today) }));
