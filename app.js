@@ -5364,12 +5364,14 @@ function whiteboardColHtml() {
 // or once everything is done.
 let barMode = 'today';
 try { barMode = localStorage.getItem('barMode') === 'week' ? 'week' : 'today'; } catch {}
-// The app ships with no animal pictures of its own. You load a "pet file" (your own pictures, already cut into
-// frames), and it stays on this device: never synced or uploaded. The Mac app's desktop pet reads it from here.
+// The app ships with no animal pictures of its own. On your computer you load a "pet file" (your own pictures,
+// already cut into frames). Signed in, it's kept in your account (server/pets.mjs) so your iPhone shows the same
+// animal without loading anything; the phone only ever takes it. The Mac app's desktop pet reads it from here.
 const PET_MS = { sit: 600, run: 125, sleep: 800 };
 const PET_PNG = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
-let petPack = null, petReady = false, petId = '';
-try { petId = (JSON.parse(localStorage.getItem('pet') || 'null') || {}).id || ''; } catch {}
+let petPack = null, petReady = false, petId = '', petAt = 0, petIdAt = 0, petSyncing = null; // petAt, petIdAt: when the pictures, and the choice, last changed
+try { const c = JSON.parse(localStorage.getItem('pet') || 'null') || {}; petId = c.id || ''; petIdAt = c.at || 0; petAt = Number(localStorage.getItem('petAt')) || 0; } catch {}
+const petPhone = /ICommitApp|iPhone|iPod|Android.+Mobile/.test(navigator.userAgent);
 const petNow = () => petPack && (petPack.pets.find((p) => p.id === petId) || petPack.pets[0]);
 const stillPets = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 // Reads a pet file, keeping only what's expected; every picture has to be a PNG written into the file.
@@ -5405,38 +5407,74 @@ function petsChanged() {
   if (route.tab === 'plan' && !typing()) render();
   if (open) openPetSheet();
 }
-petStore('readonly', (s) => s.get('pack')).then((saved) => { if (saved && !petPack) { petPack = saved; petsChanged(); } }).catch(() => {}).finally(() => { petReady = true; });
+petStore('readonly', (s) => s.get('pack')).then((saved) => {
+  if (!saved || petPack) return;
+  petPack = saved;
+  if (!petAt) petAt = Number(saved.stamp) * 1000 || 1; // loaded before pictures were shared
+  petsChanged();
+}).catch(() => {}).finally(() => { petReady = true; petSync(); });
+// Keeps these pictures (or none) on this device, as changed at time `at`.
+async function petKeep(pack, at) {
+  petPack = pack; petAt = at;
+  try {
+    localStorage.setItem('petAt', String(at));
+    if (pack) localStorage.removeItem('petRemoved'); else localStorage.setItem('petRemoved', '1');
+    await petStore('readwrite', (s) => (pack ? s.put(pack, 'pack') : s.delete('pack')));
+  } catch { if (pack) toast('The pictures couldn’t be saved on this device'); }
+  petsChanged();
+}
 async function petImport(text) {
   const pack = readPetPack(text);
   if (!pack) { toast('That isn’t a pet file'); return false; }
-  petPack = pack;
-  try { localStorage.removeItem('petRemoved'); await petStore('readwrite', (s) => s.put(pack, 'pack')); } catch { toast('The pictures couldn’t be saved on this device'); }
-  petsChanged();
+  await petKeep(pack, Date.now());
+  petSync();
   return true;
 }
 async function petRemove() {
-  if (!confirm('Remove the pet pictures from this device?')) return;
-  petPack = null;
-  try { localStorage.setItem('petRemoved', '1'); await petStore('readwrite', (s) => s.delete('pack')); } catch {}
-  petsChanged();
+  if (!confirm(state.account ? 'Remove the pet pictures? Your other devices lose them too.' : 'Remove the pet pictures from this device?')) return;
+  await petKeep(null, Date.now());
+  petSync();
 }
+// Matches this device with your account: the newer pictures and the newer choice win. A phone takes the pictures
+// and never sends any; you can still switch animals on it.
+function petSync() {
+  if (petSyncing || !petReady || !state || !state.account || !state.sync.enabled || !navigator.onLine) return petSyncing;
+  const headers = { authorization: `Bearer ${state.sync.key}`, 'content-type': 'application/json' };
+  const put = (body) => fetch('/api/pets', { method: 'PUT', headers, body: JSON.stringify(body), cache: 'no-store' });
+  petSyncing = (async () => {
+    const res = await fetch(`/api/pets?have=${petPhone && !petPack ? 0 : petAt}`, { headers, cache: 'no-store' });
+    if (!res.ok) return;
+    const r = await res.json();
+    if (r.pack !== undefined && r.at && (petPhone || r.at > petAt)) {
+      const pack = r.pack ? readPetPack(JSON.stringify(r.pack)) : null;
+      if (pack || r.pack === null) await petKeep(pack, r.at);
+    } else if (!petPhone && petAt > r.at && (petPack || r.at)) await put({ at: petAt, pack: petPack });
+    if (r.id && r.idAt > petIdAt) { petId = r.id; petIdAt = r.idAt; savePetChoice(); petsChanged(); }
+    else if (petId && (petIdAt > r.idAt || (!r.idAt && !petPhone))) { petIdAt = petIdAt || 1; savePetChoice(); await put({ id: petId, idAt: petIdAt }); }
+  })().catch(() => {}).finally(() => { petSyncing = null; });
+  return petSyncing;
+}
+function savePetChoice() { try { localStorage.setItem('pet', JSON.stringify({ id: petId, at: petIdAt })); } catch {} }
 const petPackText = () => (petPack ? JSON.stringify(petPack) : ''); // for the Mac app
 function petSheetHtml() {
   const pick = '<input type="file" id="petFile" accept=".json,application/json" hidden>';
-  if (!petPack) return `<div class="sheet-head pet-sheet"><h3>Your pet</h3><p class="muted">Load a pet file to put your own animal on the progress bar. The pictures stay on this device.</p></div>
+  if (!petPack && petPhone) return `<div class="sheet-head pet-sheet"><h3>Your pet</h3><p class="muted">It comes from your computer by itself, once you’re signed in to the same account on both.</p></div>
+    <button class="btn primary full" data-act="close">Done</button>`;
+  if (!petPack) return `<div class="sheet-head pet-sheet"><h3>Your pet</h3><p class="muted">Load a pet file to put your own animal on the progress bar.${state.account ? ' Your iPhone gets the same one by itself.' : ' Sign in to see the same one on your iPhone.'}</p></div>
     <label class="btn primary full">Choose a pet file…${pick}</label>
     <button class="btn" data-act="close">Cancel</button>`;
-  return `<div class="sheet-head pet-sheet"><h3>Your pet</h3><p class="muted">It sits on your progress bar. The pictures stay on this device.</p></div>
+  return `<div class="sheet-head pet-sheet"><h3>Your pet</h3><p class="muted">${petPhone ? 'The same animals as on your computer.' : `It sits on your progress bar.${state.account ? ' Your other devices show the same one.' : ''}`}</p></div>
     <div class="pet-grid">${petPack.pets.map((p) => `<button class="pet-opt" data-act="pet-pick" data-id="${p.id}" aria-pressed="${petNow().id === p.id}"><img class="pet" alt="" data-pet="${p.id}" src="${p.frames.sit[0]}"><span>${escapeHtml(p.name)}</span></button>`).join('')}</div>
     <button class="btn primary full" data-act="close">Done</button>
-    <div class="pet-more"><button class="mini-btn" data-act="pet-remove">Remove pictures</button></div>
+    ${petPhone ? '' : '<div class="pet-more"><button class="mini-btn" data-act="pet-remove">Remove pictures</button></div>'}
     ${petPack.credit ? `<p class="help">${escapeHtml(petPack.credit)}</p>` : ''}`;
 }
 function openPetSheet() { openSheet(petSheetHtml()); }
 function choosePet(id) {
-  petId = id;
-  try { localStorage.setItem('pet', JSON.stringify({ id })); } catch {}
+  petId = id; petIdAt = Date.now();
+  savePetChoice();
   render(); openPetSheet();
+  petSync();
 }
 // The bar and the pet glide from where they are to the new point, however often the page is redrawn meanwhile.
 let barAt = null, barMove = null, barArrived = -1e9;
@@ -5506,7 +5544,7 @@ function progressBarHtml(wk, w, cur) {
     <div class="pbar-top">${cur ? `<div class="pbar-seg" role="group" aria-label="Show progress for">${[['today', 'Today'], ['week', 'This week']].map(([k, l]) =>
       `<button data-act="bar-mode" data-m="${k}" aria-pressed="${barMode === k}">${l}</button>`).join('')}</div>` : ''}<span class="pbar-n">${label}</span></div>
     <div class="pbar-track ${animal ? '' : 'bare'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p)}" aria-label="${label}">
-      <i style="width:${at}%"></i><button type="button" class="critter ${animal ? '' : 'empty'}" data-act="pet-open" style="--at:${at}%" title="${escapeHtml(label2)}" aria-label="${escapeHtml(label2)}">${inside}</button></div>
+      <i style="width:${at}%"></i>${!animal && petPhone ? '' : `<button type="button" class="critter ${animal ? '' : 'empty'}" data-act="pet-open" style="--at:${at}%" title="${escapeHtml(label2)}" aria-label="${escapeHtml(label2)}">${inside}</button>`}</div>
   </div>`;
 }
 function planHtml() {
@@ -6427,7 +6465,6 @@ function puzzleCardHtml() {
     <div class="card-head"><h2>Jigsaw</h2><span class="hint">${cur.placed.length}/${PUZ_A} placed</span></div>
     <span class="pz-bar" style="--p:${Math.round((cur.placed.length / PUZ_A) * 100)}%" aria-hidden="true"><i></i></span>
     <p class="small">${st.tray ? `${st.tray} piece${st.tray === 1 ? '' : 's'} ready to place` : 'No pieces waiting'}${st.waiting ? ` · ${st.waiting} saved for the next jigsaw` : ''}</p>
-    <p class="small muted">${st.earned} earned from your ticks so far (a routine is worth ${PUZ_ROUTINE}).</p>
     <a class="btn ${st.tray ? 'primary' : ''}" href="#/puzzle">${st.tray ? `Place ${st.tray} piece${st.tray === 1 ? '' : 's'} ›` : 'Open the jigsaw ›'}</a>
   </aside>`;
 }
@@ -7163,6 +7200,7 @@ window.addEventListener('pagehide', flush);
 async function syncThenCalendars() {
   if (!state) return;
   if (state.sync.enabled) await syncNow();
+  petSync();
   syncAll({ quiet: true });
   refreshApps();
 }
@@ -7192,7 +7230,7 @@ let reloadingForUpdate = false;
   if (state.sync.enabled) resetRecordHashes();
   render();
   syncThenCalendars().finally(ensureFiveRoutine);
-  setInterval(() => { if (document.visibilityState === 'visible') syncNow(); }, SYNC_POLL_MS);
+  setInterval(() => { if (document.visibilityState === 'visible') { syncNow(); petSync(); } }, SYNC_POLL_MS);
   refreshBuddy();
   setInterval(() => { if (document.visibilityState === 'visible') refreshBuddy(); }, BUDDY_POLL_MS);
   if (route.page === 'account' || !state.account) loadLoginConfig();

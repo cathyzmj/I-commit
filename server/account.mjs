@@ -13,13 +13,13 @@ export async function accountOf(req, loginStore) {
 }
 
 // DELETE /api/account — deletes the signed-in account and everything the server keeps for it:
-// the account record, its data key, the synced copy, the calendar link and the Moodle connection.
+// the account record, its data key, the synced copy, the calendar link, the Moodle connection and pet pictures.
 // (The Work Buddy database is Supabase's: the app deletes that part first, with delete_my_account()
 // from supabase/delete-account.sql.) Other devices still holding the data key find their sync
 // "turned off on another device" and keep only what they have on screen until they sign out.
 //   Requests carry "Authorization: Bearer <data key>".
 const json = (status, body) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
-export async function handleDelete(req, { loginStore, syncStore, feedStore, moodleStore }) {
+export async function handleDelete(req, { loginStore, syncStore, feedStore, moodleStore, petStore }) {
   if (req.method !== 'DELETE') return json(405, { error: 'Method not allowed.' });
   const key = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(key)) return json(401, { error: 'Sign in first.' });
@@ -33,6 +33,8 @@ export async function handleDelete(req, { loginStore, syncStore, feedStore, mood
   if (feed && feed.token) await feedStore.delete(`tok:${feed.token}`);
   await feedStore.delete(`feed:${sub}`);
   await moodleStore.delete(`m:${(await hex(sub)).slice(0, 32)}`);
+  await petStore.delete(`pack:${sub}`);
+  await petStore.delete(`info:${sub}`);
   await syncStore.delete(await syncStorageName(key));
   // An account's data key could in principle differ from the one this device holds; remove both.
   if (user && user.data.syncKey && user.data.syncKey !== key) {

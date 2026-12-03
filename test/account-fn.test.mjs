@@ -6,7 +6,8 @@ import { syncStorageName } from '../server/sync.mjs';
 import { memoryStore } from './sync-fn-store.mjs';
 
 const loginStore = memoryStore(), syncStore = memoryStore(), feedStore = memoryStore(), moodleStore = memoryStore();
-const ctx = { loginStore, syncStore, feedStore, moodleStore };
+const petStore = memoryStore();
+const ctx = { loginStore, syncStore, feedStore, moodleStore, petStore };
 const hex = async (s) => Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s))).toString('hex');
 const del = (key, method = 'DELETE') => handleDelete(new Request('https://commit.example/api/account', { method, headers: key ? { authorization: `Bearer ${key}` } : {} }), ctx)
   .then(async (r) => ({ status: r.status, body: await r.json() }));
@@ -19,6 +20,8 @@ async function account(sub, key) {
   await feedStore.setJSON(`feed:${sub}`, { token: `tok-${sub}`, items: [] });
   await feedStore.setJSON(`tok:tok-${sub}`, { sub });
   await moodleStore.setJSON(`m:${(await hex(sub)).slice(0, 32)}`, { token: 'moodle' });
+  await petStore.setJSON(`info:${sub}`, { at: 1 });
+  await petStore.setJSON(`pack:${sub}`, { v: 1 });
 }
 const CATHY = 'c'.repeat(43), HAN = 'h'.repeat(43);
 await account('g-cathy', CATHY);
@@ -43,6 +46,8 @@ assert.equal(await feedStore.getWithMetadata('tok:tok-g-cathy'), null, 'the cale
 assert.equal(await moodleStore.getWithMetadata(`m:${(await hex('g-cathy')).slice(0, 32)}`), null);
 assert.deepEqual(sizes(), [2, 1, 2, 1], 'Han\'s things are all still there');
 assert.equal((await loginStore.getWithMetadata('user:apple:001.han')).data.syncKey, HAN);
+
+assert.deepEqual([...petStore.mem.keys()].sort(), ['info:apple:001.han', 'pack:apple:001.han'], 'only Han\'s pet pictures are left');
 
 // --- a second try (another device) finds nothing to delete
 assert.equal((await del(CATHY)).status, 404);

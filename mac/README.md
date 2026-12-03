@@ -10,7 +10,7 @@ A native Mac app around the web app plus a desktop widget.
 - **Desktop pet** (`App/DeskPet.swift`): your animal in a see-through window that floats over other apps.
   Drag it, double-click it to open the app, right-click for a menu; Pet menu (⇧⌘P) turns it off. A note shows
   while Apple Music or Spotify plays (not music in a browser). The app ships with no pictures: load a pet file
-  from the progress bar in the app. While a pet is showing, closing the window leaves the app running.
+  from the progress bar in the app (signed in, your iPhone then shows the same one). While a pet is showing, closing the window leaves the app running.
 - **Shared** (`Shared/`): the widget summary model, used by both.
 
 ## Build

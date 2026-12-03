@@ -5,6 +5,7 @@
 //   /api/login   Sign in with Google and Apple  (server/login.mjs; secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET;
 //                                                var APPLE_CLIENT_IDS: the apps' bundle ID, for Sign in with Apple)
 //   /api/account DELETE: delete your account     (server/account.mjs)
+//   /api/pets    your pet pictures, for your other devices (server/pets.mjs)
 //   /api/logo    find a company's icon          (server/logo.mjs)
 //   /api/moodle  read courses from Moodle       (server/moodle.mjs; optional env MOODLE_URL)
 //   /api/feed    private calendar link (.ics)   (server/feed.mjs)
@@ -21,6 +22,7 @@ import { handle as logo } from './logo.mjs';
 import { handle as moodle } from './moodle.mjs';
 import { handle as feed } from './feed.mjs';
 import { handle as nudge } from './push.mjs';
+import { handle as pets } from './pets.mjs';
 import { d1Store } from './d1-store.mjs';
 
 export default {
@@ -38,7 +40,7 @@ export default {
       }
       if (pathname === '/api/account') {
         return await deleteAccount(req, { loginStore: d1Store(env.DB, 'login'), syncStore: d1Store(env.DB, 'sync'),
-          feedStore: d1Store(env.DB, 'feed'), moodleStore: d1Store(env.DB, 'moodle') });
+          feedStore: d1Store(env.DB, 'feed'), moodleStore: d1Store(env.DB, 'moodle'), petStore: d1Store(env.DB, 'pets') });
       }
       if (pathname === '/api/moodle' || pathname === '/api/moodle/f') {
         return await moodle(req, { loginStore: d1Store(env.DB, 'login'), store: d1Store(env.DB, 'moodle'), env: { MOODLE_URL: (env.MOODLE_URL || '').trim() } });
@@ -46,6 +48,7 @@ export default {
       switch (pathname) {
         case '/api/ics': return await ics(req);
         case '/api/sync': return await sync(req, d1Store(env.DB, 'sync'));
+        case '/api/pets': return await pets(req, { store: d1Store(env.DB, 'pets'), loginStore: d1Store(env.DB, 'login') });
         case '/api/logo': return await logo(req, { loginStore: d1Store(env.DB, 'login') });
         case '/api/nudge': return await nudge(req, { env: {
           APNS_KEY: env.APNS_KEY || '', APNS_KEY_ID: (env.APNS_KEY_ID || '').trim(), APNS_TEAM_ID: (env.APNS_TEAM_ID || '').trim(), APNS_TOPIC: (env.APNS_TOPIC || '').trim(),

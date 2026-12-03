@@ -158,14 +158,32 @@ const WALK = (() => {
   for (const [x, z] of [[-2.1, 4.75], [4.6, -0.7], [-4.9, -0.9], [2.6, -5.6]]) link(add(x, z, 1), nearest(x, z));
   return nodes;
 })();
+// The island's base: a wide, shallow cone of earth, a little uneven, in one piece.
+function underside(m) {
+  const q = rng('underside'), n = 30, mid = [0, -0.72, 0];
+  const levels = [[-0.6, 0.978], [-2.3, 0.955], [-4.0, 0.84], [-5.55, 0.66], [-6.8, 0.45], [-7.7, 0.23]]; // full under the rim, so it shows from above
+  const rings = levels.map(([y, r], k) => Array.from({ length: n }, (_, i) => { // every other ring turned half a step, so the facets interlock
+    const a = ((i + (k % 2) / 2) / n) * Math.PI * 2, out = k ? 1 + (q() - 0.5) * 0.09 : 1, dy = k ? (q() - 0.5) * 0.5 : 0;
+    return [Math.cos(a) * R * r * out, y + dy, Math.sin(a) * R * r * out];
+  }));
+  const shades = [['#ad7b52', '#a8764f'], ['#a2714b', '#9d6d49'], ['#976846', '#926443'], ['#8c6040', '#875c3e'], ['#815a3d', '#7c563b'], ['#76523a', '#715038']];
+  for (let k = 0; k < rings.length - 1; k++) {
+    const hi = rings[k], lo = rings[k + 1], turned = k % 2;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n, [c, d] = shades[k];
+      if (turned) { m.tri(lo[i], lo[j], hi[i], c, mid); m.tri(hi[i], hi[j], lo[j], d, mid); }
+      else { m.tri(hi[i], hi[j], lo[i], c, mid); m.tri(lo[i], lo[j], hi[j], d, mid); }
+    }
+  }
+  const last = rings[rings.length - 1], tip = [0.3, -8.2, -0.2]; // a blunt point
+  for (let i = 0; i < n; i++) m.tri(last[i], last[(i + 1) % n], tip, shades[5][i % 2], mid);
+}
 function ground(m) {
-  // grass, rim, soil and hanging rock
+  // grass, rim, and under it the base
   m.prism([0, -0.5, 0], R, R, 0.5, 44, SNOW ? '#dfe6e6' : '#8ea365', { top: SNOW ? '#eef2f1' : '#a6ba7f' });
   m.prism([0, -0.72, 0], R * 0.985, R * 0.99, 0.22, 44, '#d4b98c');
-  m.prism([0, -2.4, 0], R * 0.7, R * 0.965, 1.7, 17, '#a9764f');
-  m.prism([0, -4.4, 0], R * 0.3, R * 0.7, 2.0, 11, '#946746', { spin: 0.4 });
-  m.prism([0, -6.0, 0], 0.2, R * 0.3, 1.6, 7, '#7f5a3e', { spin: 0.9 });
-  const q = rng('rocks'); for (let i = 0; i < 14; i++) { const a = q() * Math.PI * 2, d = R * (0.35 + q() * 0.45); m.blob([Math.cos(a) * d, -2.2 - (1 - d / R) * 4 - q() * 0.4, Math.sin(a) * d], 0.5 + q() * 0.6, i % 2 ? '#8a6244' : '#9c7050', `hang${i}`, { jit: 0.3 }); }
+  underside(m);
+  const q = rng('grass');
   // softer patches of grass
   for (let i = 0; i < 26; i++) { const a = q() * Math.PI * 2, d = Math.sqrt(q()) * R * 0.85; m.prism([Math.cos(a) * d, 0.001 + i * 0.0001, Math.sin(a) * d], 0.6 + q() * 1.1, 0.6, 0.004, 6, SNOW ? (i % 2 ? '#f7f9f9' : '#e3eaeb') : i % 2 ? '#a1b678' : '#b0c386', { spin: q() }); }
 }
@@ -318,7 +336,7 @@ const PLACES = {
   box: { at: [GIFT[0], 2.5, GIFT[1]], look: [GIFT[0], 1.0, GIFT[1]], dist: 15, yaw: 0.2, pitch: 0.52 },
   mail: { at: [SPOT.mail[0], 1.9, SPOT.mail[1]], look: [SPOT.mail[0], 0.8, SPOT.mail[1]], dist: 17, yaw: 0.15, pitch: 0.55 },
 };
-const HOME = { target: [0, 0.6, 0.6], dist: 52, pitch: 0.7 };
+const HOME = { target: [0, -1.1, 0.6], dist: 54, pitch: 0.66 };
 const TREE_SCALE = [2.0, 2.0, 1.9, 1.7, 1.65, 1.62, 1.6, 1.62], TREE_TOP = [2.0, 3.0, 4.3, 5.6, 6.9, 7.7, 8.4, 8.7];
 
 let hero = null, canDo = null;
@@ -507,7 +525,7 @@ function createHero() {
     const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
     if (!w || !h) return;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    const aspect = w / h, dist = cam.dist * Math.max(1, 0.9 / aspect) * (aspect > 1.25 ? 0.84 : 1), pitch = cam.pitch + (!viewKey && aspect < 0.8 ? 0.28 : 0);
+    const aspect = w / h, dist = cam.dist * Math.max(1, 0.9 / aspect) * (aspect > 1.25 ? 0.84 : 1), pitch = cam.pitch + (!viewKey && aspect < 0.8 ? 0.13 : 0);
     const eye = [cam.target[0] + dist * Math.cos(pitch) * Math.sin(cam.yaw), cam.target[1] + dist * Math.sin(pitch), cam.target[2] + dist * Math.cos(pitch) * Math.cos(cam.yaw)];
     const vp = mul(perspective(0.55, aspect, 1, 400), lookAt(eye, cam.target));
     const draw = (prog, matrix) => {
@@ -540,8 +558,9 @@ function createHero() {
       tag.el.style.display = hide ? 'none' : '';
       if (hide) continue;
       const sx = (cx / cz * 0.5 + 0.5) * cw, sy = (0.5 - cy / cz * 0.5) * ch, half = tag.el.offsetWidth / 2;
-      tag.el.style.left = `${Math.max(half + 4, Math.min(cw - half - 4, sx))}px`;
-      tag.el.style.top = `${Math.max(tag.el.offsetHeight + 60, Math.min(ch - 70, sy))}px`;
+      const px = Math.max(half + 4, Math.min(cw - half - 4, sx)), py = Math.max(tag.el.offsetHeight + 60, Math.min(ch - 70, sy));
+      // moved as one picture: placing it with left/top made the icon and its bubble round to pixels separately, and tremble
+      tag.el.style.transform = `translate3d(${px.toFixed(2)}px, ${py.toFixed(2)}px, 0) translate(-50%, -100%)`;
       tag.el.style.zIndex = Math.max(1, Math.round(200 - cz));
     }
   }

@@ -1300,7 +1300,7 @@ body.gardening::before { background: radial-gradient(130vmax 70vmax at 50% 32vh,
 .g3-pill { display: flex; align-items: center; justify-content: center; min-width: 44px; height: 42px; padding: 0 8px; font-weight: 800; border-radius: 15px; }
 .g3-pill .icon-btn { min-width: 0; padding: 0 4px; }
 .g3-tags { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
-.g3-tag { pointer-events: auto; position: absolute; left: -999px; top: 0; display: flex; gap: 10px; align-items: center; padding: 8px 14px 8px 8px; white-space: nowrap; text-align: left; transform: translate(-50%, -100%); }
+.g3-tag { pointer-events: auto; position: absolute; left: 0; top: 0; display: flex; gap: 10px; align-items: center; padding: 8px 14px 8px 8px; white-space: nowrap; text-align: left; transform: translate(-999px, -999px); will-change: transform; backface-visibility: hidden; }
 .g3-tag::after { content: ''; position: absolute; left: 50%; bottom: -7px; width: 14px; height: 14px; background: #fffdf7; transform: translateX(-50%) rotate(45deg); box-shadow: 3px 3px 0 #e6dec9; border-radius: 0 0 3px 0; }
 .g3-tag i, .g3-face i { width: 34px; height: 34px; border-radius: 11px; background: #e8efdf; display: grid; place-items: center; flex: none; }
 .g3-tag svg { width: 19px; height: 19px; }

@@ -34,6 +34,7 @@
     <tr><td>A synced copy of your app data, filed under a hash of a random key</td><td>To keep your devices the same</td></tr>
     <tr><td>The items in your calendar link (timed one-offs, project meetings, application dates), if you make one</td><td>So Google Calendar, or another calendar app, can read the link</td></tr>
     <tr><td>Your Moodle security key, if you connect Moodle</td><td>To show your courses in Academics</td></tr>
+    <tr><td>The pet pictures you load, if you're signed in, and which one you chose. Only your account can read them</td><td>To show the same animal on your other devices</td></tr>
   </table></div>
   <p>Our Tree (including your Five things entries, which your buddy can read), calendar sharing, Gallery
   projects and Academics choices are stored in a Supabase database. Its access rules let only you, and the people you choose to share with, see your rows.</p>
@@ -80,7 +81,7 @@
     <li><b>Synced data:</b> "Delete the synced copy" removes it from the server. Deleted items are
       remembered as deleted for up to 180 days, so a device that was offline doesn't bring them back.</li>
     <li><b>Your whole account:</b> Menu → Account → <b>Delete account</b> deletes your account and
-      everything saved to it straight away: your synced data, calendar link, Moodle connection, and your
+      everything saved to it straight away: your synced data, calendar link, Moodle connection, pet pictures, and your
       Our Tree, Five things, calendar sharing, Gallery and Academics data in Supabase. Trees you started
       are deleted for your buddies too. Then delete the app, or clear the website's data in your browser,
       to remove the copy on each device. If you can't sign in any more, ask on the
