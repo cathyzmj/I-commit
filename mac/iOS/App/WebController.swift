@@ -4,8 +4,8 @@ import WebKit
 import WidgetKit
 
 /// Hosts the web app (at AppHost from Info.plist, set in Local.xcconfig) in a WKWebView and bridges it to
-/// the iPhone: widget updates, alerts and confirms, Google sign-in in an in-app Safari sheet, and every
-/// other outside link in its own app.
+/// the iPhone: widget updates, alerts and confirms, Google sign-in in an in-app Safari sheet, Sign in
+/// with Apple, and every other outside link in its own app.
 @MainActor
 final class WebController: NSObject, ObservableObject {
     static let home: URL = {
@@ -19,6 +19,7 @@ final class WebController: NSObject, ObservableObject {
     let webView: WKWebView
     private weak var signInSheet: SFSafariViewController?
     private var pageToOpen: String? // asked for while the web app was still loading
+    private lazy var appleSignIn = AppleSignIn { [weak self] in self?.webView.window }
 
     /// Injected into the page: send the widget summary whenever the app's data changes, and say when a
     /// sign-in has finished so the Safari sheet can close itself.
@@ -50,7 +51,7 @@ final class WebController: NSObject, ObservableObject {
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        config.applicationNameForUserAgent = "ICommitApp/1.1"
+        config.applicationNameForUserAgent = "ICommitApp/1.2" // 1.2: Sign in with Apple (app.js nativeApple)
         // Needed for the offline copy (service worker); see WKAppBoundDomains in Info.plist.
         config.limitsNavigationsToAppBoundDomains = Self.home.scheme == "https"
         config.allowsInlineMediaPlayback = true
@@ -119,6 +120,11 @@ final class WebController: NSObject, ObservableObject {
             Reminders.shared.test()
         case "signedin":
             signInSheet?.dismiss(animated: true)
+        case "apple-signin":
+            guard let nonce = body["nonce"] as? String else { return }
+            appleSignIn.start(nonce: nonce) { [weak self] result in
+                Task { @MainActor in _ = try? await self?.webView.evaluateJavaScript(AppleSignIn.script(result)) }
+            }
         default:
             break
         }

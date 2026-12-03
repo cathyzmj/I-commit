@@ -13,7 +13,7 @@ options:
 settings:
   base:
     MARKETING_VERSION: "1.1"
-    CURRENT_PROJECT_VERSION: "2"
+    CURRENT_PROJECT_VERSION: "3"
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
     ENABLE_HARDENED_RUNTIME: NO
@@ -26,6 +26,7 @@ targets:
       - App
       - Shared
       - Notify
+      - Auth
     info:
       path: App/Info.plist
       properties:
@@ -45,6 +46,7 @@ targets:
         com.apple.security.app-sandbox: true
         com.apple.security.network.client: true
         com.apple.security.files.user-selected.read-write: true
+        com.apple.developer.applesignin: [Default]
         com.apple.security.application-groups:
           - $(TeamIdentifierPrefix)$(BUNDLE_ID_PREFIX).commitments
     settings:
@@ -86,6 +88,7 @@ targets:
       - iOS/App
       - Shared
       - Notify
+      - Auth
     info:
       path: iOS/App/Info.plist
       properties:
@@ -108,6 +111,7 @@ targets:
     entitlements:
       path: iOS/App/ICommit.entitlements
       properties:
+        com.apple.developer.applesignin: [Default]
         com.apple.security.application-groups:
           - group.$(BUNDLE_ID_PREFIX).commitments
     settings:

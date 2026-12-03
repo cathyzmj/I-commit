@@ -668,8 +668,8 @@ function signInHintHtml() {
   let off = false;
   try { off = localStorage.getItem('signinHint') === 'off'; } catch {}
   if (state.account || off) return '';
-  return `<section class="card banner-card signin-hint"><b>Sign in with Google</b>
-    <p class="small">Keep your data in your Google account, the same on your iPhone, Mac and any browser.</p>
+  return `<section class="card banner-card signin-hint"><b>${signInLabel()}</b>
+    <p class="small">Keep your data in your account, the same on your iPhone, Mac and any browser.</p>
     <div class="btn-row"><a class="btn primary" href="#/account">Sign in</a><button class="btn" data-act="signin-hide">Not now</button></div></section>`;
 }
 // ---------- Week tab ----------
@@ -1379,12 +1379,13 @@ async function getSb() {
   });
   return sb;
 }
-// Google's sign-in token (from Continue with Google) signs you in to Supabase as well.
-async function sbSignIn(idToken) {
+// Google's (or Apple's) sign-in token signs you in to Supabase as well. Apple's carries the SHA-256
+// of the nonce the app made; Supabase wants the nonce itself.
+async function sbSignIn(idToken, { provider = 'google', nonce } = {}) {
   const db = await getSb();
   if (!db) { sbLastError = 'Couldn’t reach the Work Buddy database (no settings from the server).'; return false; }
-  if (!idToken) { sbLastError = 'Google didn’t hand over a sign-in token. Try again.'; return false; }
-  const { data, error } = await db.auth.signInWithIdToken({ provider: 'google', token: idToken });
+  if (!idToken) { sbLastError = `${provider === 'apple' ? 'Apple' : 'Google'} didn’t hand over a sign-in token. Try again.`; return false; }
+  const { data, error } = await db.auth.signInWithIdToken({ provider, token: idToken, ...(nonce ? { nonce } : {}) });
   if (error) { sbLastError = error.message || String(error); toast(`Work Buddy sign-in: ${sbLastError}`); return false; }
   sbLastError = '';
   sbUser = data.user;
@@ -2001,7 +2002,7 @@ function calShareHtml() {
     <button class="btn full" data-act="close" style="margin-top:14px">Done</button>`;
 }
 function openCalShare() {
-  if (!sbUser) { location.hash = '#/buddy'; toast('Sign in with Google once more to share calendars.'); return; }
+  if (!sbUser) { location.hash = '#/buddy'; toast(`Sign in with ${providerName()} once more to share calendars.`); return; }
   openSheet(calShareHtml(), { calShare: true });
 }
 function refreshCalSheet() { if (sheetCtx && sheetCtx.calShare) openSheet(calShareHtml(), { calShare: true }); }
@@ -2183,14 +2184,14 @@ function buddyTabHtml() {
   const hero = () => (three ? '' : gardenScene('tree', ''));
   const wrap = (inner) => `${three ? slot : ''}<div class="garden">${inner}</div>`;
   if (!state.account) {
-    return wrap(head('Our tree') + hero() + `<section class="gd-card"><b>Sign in with Google to plant a tree</b>
+    return wrap(head('Our tree') + hero() + `<section class="gd-card"><b>${signInLabel()} to plant a tree</b>
       <p class="small">Invite your buddy by their Gmail, or accept their invite. The tree belongs to your accounts, so it’s there on every device.</p>
-      <div class="btn-row"><a class="btn primary" href="#/account">Sign in with Google</a></div></section>`);
+      <div class="btn-row"><a class="btn primary" href="#/account">${signInLabel()}</a></div></section>`);
   }
   if (!sbUser) {
-    return wrap(head('Our tree') + hero() + `<section class="gd-card"><b>One more Google sign-in</b>
-      <p class="small">Sign in with Google once more on this device to see your tree.</p>
-      <div class="btn-row"><button class="btn primary" data-act="google-signin">Continue with Google</button></div>
+    return wrap(head('Our tree') + hero() + `<section class="gd-card"><b>One more ${providerName()} sign-in</b>
+      <p class="small">Sign in with ${providerName()} once more on this device to see your tree.</p>
+      <div class="btn-row"><button class="btn primary" data-act="google-signin">Continue with ${providerName()}</button></div>
       ${loginWait ? '<p class="small muted">Finish signing in in the Google window…</p>' : ''}
       ${sbLastError && !loginWait ? `<p class="small err">Last try didn’t work: ${escapeHtml(sbLastError)}</p>` : ''}</section>`);
   }
@@ -3309,8 +3310,8 @@ function syncPageHtml() {
     </section>`;
 }
 
-// ---------- Account (Sign in with Google) ----------
-// Your Google account owns your data. "Continue with Google" opens Google's sign-in in a separate
+// ---------- Account (Sign in with Google or Apple) ----------
+// Your Google account (or, in the iPhone and Mac apps, your Apple account) owns your data. "Continue with Google" opens Google's sign-in in a separate
 // window (a browser tab, a sheet on iPhone, your browser on the Mac); the app waits for the server
 // to see it finish (/api/login), then loads your data and keeps it in sync. The first sign-in on a
 // device that already syncs keeps that device's data.
@@ -3341,6 +3342,42 @@ function startGoogleSignIn() {
   loginWait.timer = setInterval(pollGoogle, 2000);
   render();
 }
+// Sign in with Apple, in the iPhone and Mac apps (version 1.2 on): the app asks Apple itself, with the
+// SHA-256 of a nonce made here, and hands Apple's identity token back to nativeAppleResult(), which
+// has /api/login/apple check it. state.account.provider says which way you signed in.
+const nativeApple = () => !!nativeBridge() && /(ICommitApp|CommitmentsMac)\/(1\.([2-9]|\d{2,})|([2-9]|\d{2,})\.)/.test(navigator.userAgent);
+const appleReady = () => nativeApple() && !!(loginCfg && loginCfg.apple);
+const usesApple = () => !!(state.account && state.account.provider === 'apple');
+const providerName = () => (usesApple() ? 'Apple' : 'Google');
+const signInLabel = () => (nativeApple() ? 'Sign in' : 'Sign in with Google');
+const sha256Hex = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+let appleWait = null; // { nonce }
+async function startAppleSignIn() {
+  if (!nativeApple()) { toast('Sign in with Apple works in the iPhone and Mac apps.'); return; }
+  stopGoogleWait();
+  const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  appleWait = { nonce };
+  render();
+  nativeBridge().postMessage({ type: 'apple-signin', nonce: await sha256Hex(nonce) });
+}
+// Called by the app: { identityToken, name } or { error } ('canceled' when you closed Apple's sheet).
+async function nativeAppleResult(r) {
+  const w = appleWait;
+  if (!w) return;
+  if (!r || r.error) { appleWait = null; render(); if (!r || r.error !== 'canceled') toast((r && r.error) || 'Sign in with Apple didn’t work. Try again.'); return; }
+  try {
+    const headers = { 'content-type': 'application/json' };
+    if (state.sync.enabled) headers.authorization = `Bearer ${state.sync.key}`;
+    const res = await fetch('/api/login/apple', { method: 'POST', headers, cache: 'no-store',
+      body: JSON.stringify({ identityToken: r.identityToken, nonce: w.nonce, name: r.name || '' }) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { toast(data.error || 'Sign-in failed.'); return; }
+    await finishSignIn({ ...data, provider: 'apple', nonce: w.nonce });
+  } catch { toast('Couldn’t reach I Commit!. Check your connection and try again.'); }
+  finally { if (appleWait === w) appleWait = null; render(); }
+}
+// "One more sign-in" (for the Work Buddy database) goes back the way you signed in.
+const signInAgain = () => (usesApple() ? startAppleSignIn() : startGoogleSignIn());
 function stopGoogleWait() {
   if (loginWait) clearInterval(loginWait.timer);
   loginWait = null;
@@ -3359,12 +3396,12 @@ async function pollGoogle() {
     if (!r.ok) { stopGoogleWait(); render(); toast(data.error || 'Sign-in failed.'); return; }
     if (data.pending) return;
     stopGoogleWait();
-    await finishGoogleSignIn(data);
+    await finishSignIn({ ...data, provider: 'google' });
   } catch { /* offline for a moment: try again */ } finally { w.busy = false; }
 }
-async function finishGoogleSignIn(r) {
-  const account = { email: r.email, name: r.name || '' };
-  await sbSignIn(r.idToken);
+async function finishSignIn(r) {
+  const account = { email: r.email, name: r.name || '', provider: r.provider };
+  await sbSignIn(r.idToken, { provider: r.provider, nonce: r.nonce });
   if (state.sync.enabled && r.syncKey === state.sync.key) {
     state.account = account; save(); render(); toast(`Signed in as ${r.email}`);
   } else if (r.fresh) {
@@ -3379,8 +3416,14 @@ async function finishGoogleSignIn(r) {
   loadOutboundStatus();
 }
 function signOut() {
-  if (!confirm('Sign out on this device? Your data stays in your Google account; this device starts empty until you sign in again.')) return;
+  if (!confirm(`Sign out on this device? Your data stays in your ${providerName()} account; this device starts empty until you sign in again.`)) return;
+  clearAccountHere();
+  toast('Signed out');
+}
+// Forgets the account and its data on this device (signing out, or after deleting the account).
+function clearAccountHere() {
   stopGoogleWait();
+  appleWait = null;
   sbSignOut();
   feedInfo = null; outboundAsked = false; lastFeedSig = '';
   state = defaultState();
@@ -3388,7 +3431,33 @@ function signOut() {
   save();
   location.hash = '#/plan';
   render();
-  toast('Signed out');
+}
+// Delete account: the Work Buddy database first (supabase/delete-account.sql), while this device
+// is still signed in to it, then everything on the server (DELETE /api/account), then this device.
+let deleting = false;
+async function deleteAccount() {
+  if (deleting || !state.account) return;
+  if (!confirm(`Delete your I Commit! account (${state.account.email})?\n\nThis deletes your routines, notes, ticks, trees, projects, calendar link and Moodle connection from every device, and can’t be undone. Buddies lose the trees you started.`)) return;
+  deleting = true; render();
+  try {
+    const db = await getSb();
+    if (db) {
+      if (!sbUser) { const { data } = await db.auth.getSession(); sbUser = data.session ? data.session.user : null; }
+      if (!sbUser) {
+        toast(`Sign in with ${providerName()} once more on this device first, so your Work Buddy data can be deleted too.`);
+        signInAgain();
+        return;
+      }
+      const { error } = await db.rpc('delete_my_account');
+      if (error) { toast(`Couldn’t delete your Work Buddy data: ${sbErr(error)}`); return; }
+    }
+    const res = await fetch('/api/account', { method: 'DELETE', headers: { authorization: `Bearer ${state.sync.key}` }, cache: 'no-store' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok && !data.gone) { toast(data.error || 'Couldn’t delete your account. Try again.'); return; } // gone: deleted already, from another device
+    clearAccountHere();
+    toast('Your account and its data are deleted');
+  } catch { toast('Couldn’t reach the server. Try again when online.'); }
+  finally { deleting = false; render(); }
 }
 const LEGAL_LINKS = '<p class="help center"><a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="terms.html" target="_blank" rel="noopener">Terms of Service</a></p>';
 function accountPageHtml() {
@@ -3397,19 +3466,26 @@ function accountPageHtml() {
   if (state.account) {
     return head + `
       <section class="card" data-section="Account">
-        <div class="acct"><span class="acct-g">G</span><div><b>${escapeHtml(state.account.name || state.account.email)}</b><span>${escapeHtml(state.account.email)}</span></div></div>
-        <p class="small pad muted">Your data is saved to this Google account and stays the same on every device you sign in on. ${state.sync.lastError ? `<span class="err">${escapeHtml(state.sync.lastError)}</span>` : `Last synced ${ago(state.sync.lastSync)}.`}</p>
+        <div class="acct"><span class="acct-g${usesApple() ? ' apple' : ''}">${usesApple() ? '' : 'G'}</span><div><b>${escapeHtml(state.account.name || state.account.email)}</b><span>${escapeHtml(state.account.email)}</span></div></div>
+        <p class="small pad muted">Your data is saved to this ${providerName()} account and stays the same on every device you sign in on. ${state.sync.lastError ? `<span class="err">${escapeHtml(state.sync.lastError)}</span>` : `Last synced ${ago(state.sync.lastSync)}.`}</p>
         <div class="btn-row"><button class="btn" data-act="sync-now">Sync now</button><button class="btn" data-act="sign-out">Sign out</button></div>
+      </section>
+      <section class="card" data-section="Delete account">
+        <div class="card-head"><h2>Delete account</h2></div>
+        <p class="small pad muted">Deletes your account and everything saved to it, on every device: routines, notes, ticks, trees, projects, your calendar link and Moodle connection. It can’t be undone.</p>
+        <div class="btn-row"><button class="btn warn" data-act="delete-account" ${deleting ? 'disabled' : ''}>${deleting ? 'Deleting…' : 'Delete account'}</button></div>
       </section>${LEGAL_LINKS}`;
   }
   const cfg = loginCfg;
   return head + `
     <section class="card signin-card" data-section="Sign in">
       <h2>Sign in to I Commit!</h2>
-      <p class="small muted">Keep your routines, notes and Our Tree in your Google account, the same on your iPhone, Mac and any browser.</p>
+      <p class="small muted">Keep your routines, notes and Our Tree in your account, the same on your iPhone, Mac and any browser.</p>
       ${loginWait ? `<p class="pad"><b>Finish signing in in the Google window…</b><br><span class="small muted">This page continues by itself once you've picked your account.</span></p>
         <button class="btn full" data-act="google-cancel">Cancel</button>`
-        : `<button class="btn gbtn full" data-act="google-signin" ${cfg && !cfg.error ? '' : 'disabled'}><span class="glogo">G</span>Continue with Google</button>
+        : appleWait ? '<p class="pad"><b>Signing in with Apple…</b></p>'
+        : `${appleReady() ? '<button class="btn abtn full" data-act="apple-signin"><span class="alogo" aria-hidden="true"></span>Continue with Apple</button>' : ''}
+        <button class="btn gbtn full" data-act="google-signin" ${cfg && !cfg.error ? '' : 'disabled'}><span class="glogo">G</span>Continue with Google</button>
         ${cfg && cfg.error ? `<p class="small err pad">${escapeHtml(cfg.error)}</p>` : ''}`}
       ${state.sync.enabled ? '<p class="help">This device\'s data will be kept and saved to your account.</p>' : ''}
     </section>${LEGAL_LINKS}`;
@@ -3675,9 +3751,9 @@ function notifyPageHtml() {
     + (nativeBridge() ? '' : `<section class="card" data-section="Notifications"><div class="card-head"><h2>Notifications</h2></div>
       <p class="small pad muted">Reminders come from the I Commit! apps for iPhone and Mac. This website doesn’t send any.</p></section>`);
   if (!state.account) {
-    return head + `<section class="card banner-card"><b>Sign in with Google for the calendar link</b>
+    return head + `<section class="card banner-card"><b>${signInLabel()} for the calendar link</b>
       <p class="small">The link belongs to your account, so it works from any device.</p>
-      <div class="btn-row"><a class="btn primary" href="#/account">Sign in with Google</a></div></section>`;
+      <div class="btn-row"><a class="btn primary" href="#/account">${signInLabel()}</a></div></section>`;
   }
   if (!feedInfo) {
     if (!outboundAsked) { loadOutboundStatus(); return head + '<section class="card"><p class="muted pad">Loading…</p></section>'; }
@@ -3879,7 +3955,7 @@ async function pasteLogo(form) {
 async function findLogo(form, btn) {
   const site = form.querySelector('#logoSite').value.trim();
   if (!site) { toast('Type the company’s website, e.g. castore.com'); return; }
-  if (!state.sync.key) { toast('Sign in with Google to find logos'); return; }
+  if (!state.sync.key) { toast(`${signInLabel()} to find logos`); return; }
   btn.disabled = true; btn.textContent = 'Finding…';
   try {
     const res = await fetch('/api/logo', { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${state.sync.key}` }, body: JSON.stringify({ site }) });
@@ -3967,9 +4043,9 @@ function projectItemsOn(iso) {
 }
 
 // ---- pages
-const gallerySignIn = (head) => head + `<section class="card banner-card"><b>${state.account ? 'One more Google sign-in' : 'Sign in with Google to use the Gallery'}</b>
+const gallerySignIn = (head) => head + `<section class="card banner-card"><b>${state.account ? `One more ${providerName()} sign-in` : `${signInLabel()} to use the Gallery`}</b>
   <p class="small">Projects are saved to your account, so they're the same on your phone and Mac.</p>
-  <div class="btn-row">${state.account ? '<button class="btn primary" data-act="google-signin">Continue with Google</button>' : '<a class="btn primary" href="#/account">Sign in with Google</a>'}</div></section>`;
+  <div class="btn-row">${state.account ? `<button class="btn primary" data-act="google-signin">Continue with ${providerName()}</button>` : `<a class="btn primary" href="#/account">${signInLabel()}</a>`}</div></section>`;
 function galleryHtml() {
   const head = `<header class="top">${topBar({ label: 'Projects', title: 'Gallery', right: sbUser ? '<a class="txt-btn" href="#/gallery/new">+ New</a>' : menuBtn })}</header>`;
   if (!sbUser) return gallerySignIn(head);
@@ -4744,9 +4820,9 @@ function acadWeekHtml(c, w) {
 }
 
 // ---- the pages
-const acadSignIn = (head) => head + `<section class="card banner-card"><b>${state.account ? 'One more Google sign-in' : 'Sign in with Google to use Academics'}</b>
+const acadSignIn = (head) => head + `<section class="card banner-card"><b>${state.account ? `One more ${providerName()} sign-in` : `${signInLabel()} to use Academics`}</b>
   <p class="small">Your courses are read from Moodle and your progress is saved to your account, so it’s the same on your phone and Mac.</p>
-  <div class="btn-row">${state.account ? '<button class="btn primary" data-act="google-signin">Continue with Google</button>' : '<a class="btn primary" href="#/account">Sign in with Google</a>'}</div></section>`;
+  <div class="btn-row">${state.account ? `<button class="btn primary" data-act="google-signin">Continue with ${providerName()}</button>` : `<a class="btn primary" href="#/account">${signInLabel()}</a>`}</div></section>`;
 
 function acadConnectHtml() {
   return `<section class="card" data-section="Connect Moodle">
@@ -6234,7 +6310,7 @@ function openMenu() {
   openSheet(`
     <div class="sheet-head"><h3>Menu</h3></div>
     <div class="menu">
-      <a class="btn" href="#/account">${state.account ? `Account · ${escapeHtml(state.account.email)}` : 'Sign in with Google'}</a>
+      <a class="btn" href="#/account">${state.account ? `Account · ${escapeHtml(state.account.email)}` : signInLabel()}</a>
       <a class="btn" href="#/calendar">Calendars</a>
       <a class="btn" href="#/reminders">${nativeBridge() ? 'Notifications &amp; Google Calendar' : 'Google Calendar'}</a>
       <a class="btn" href="#/puzzle">Jigsaw</a>
@@ -6380,7 +6456,9 @@ document.addEventListener('click', (e) => {
     case 'invite-accept': acceptInvite(btn.dataset.id); break;
     case 'invite-decline': declineInvite(btn.dataset.id); break;
     case 'invite-takeback': takeBackInvite(btn.dataset.email); break;
-    case 'google-signin': startGoogleSignIn(); break;
+    case 'google-signin': if (state.account) signInAgain(); else startGoogleSignIn(); break;
+    case 'apple-signin': startAppleSignIn(); break;
+    case 'delete-account': deleteAccount(); break;
     case 'google-cancel': stopGoogleWait(); render(); break;
     case 'notify-retry': outboundAsked = false; render(); break;
     case 'device-test': if (nativeBridge()) { nativeBridge().postMessage({ type: 'reminders-test' }); toast('A test arrives in a few seconds'); } break;

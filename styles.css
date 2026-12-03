@@ -652,7 +652,7 @@ button.chead.sel b { color: var(--accent); text-decoration: underline; text-unde
 .cev .who, .cuntimed .who { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; margin-right: 4px; border-radius: 50%;
   background: #8f7ad6; color: #fff; font-size: 9.5px; font-weight: 800; vertical-align: 1px; }
 
-/* Sign in with Google */
+/* Sign in with Google (and Apple) */
 .signin-card { text-align: center; padding: 26px 20px; }
 .signin-card h2 { margin: 0 0 6px; }
 .gbtn { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; background: #fff; border: 1px solid #dadce0; color: #1f1f1f; font-weight: 600; }
@@ -660,6 +660,12 @@ button.chead.sel b { color: var(--accent); text-decoration: underline; text-unde
   background: conic-gradient(#ea4335 0 25%, #fbbc05 0 50%, #34a853 0 75%, #4285f4 0); }
 .acct { display: flex; align-items: center; gap: 12px; padding: 4px 4px 8px; }
 .acct-g { width: 40px; height: 40px; font-size: 20px; }
+/* Sign in with Apple (iPhone and Mac apps): Apple's black button, shown above Google's */
+.abtn { display: flex; align-items: center; justify-content: center; gap: 8px; margin-top: 14px; background: #000; border: 1px solid #000; color: #fff; font-weight: 600; }
+.abtn + .gbtn { margin-top: 10px; }
+.alogo::before, .acct-g.apple::before { content: "\F8FF"; font-family: -apple-system, system-ui, sans-serif; }
+.alogo { font-size: 18px; line-height: 1; margin-top: -3px; }
+.acct-g.apple { background: #000; font-weight: 400; }
 .acct div { display: flex; flex-direction: column; }
 .acct span { color: var(--muted); font-size: 13px; }
 

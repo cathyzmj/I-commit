@@ -12,7 +12,7 @@
 <main>
   <a class="top" href="./"><img src="icons/icon-192.png" alt="">I Commit!</a>
   <h1>Privacy Policy</h1>
-  <p class="updated">Last updated 30 November 2026</p>
+  <p class="updated">Last updated 2 December 2026</p>
 
   <p>I Commit! is a personal commitment tracker made and run by Cathy Zhang. This page explains what
   the app stores, why, who else handles it, and how you can delete it. In short: your data is used only
@@ -30,6 +30,7 @@
   <div class="box wrap"><table>
     <tr><th>Data</th><th>Why</th></tr>
     <tr><td>Your Google account ID, email address and name</td><td>To know which account is yours when you sign in with Google</td></tr>
+    <tr><td>Your Apple user ID, the email address Apple shares (which may be a private relay address) and the name you give Apple</td><td>To know which account is yours when you sign in with Apple in the iPhone or Mac app</td></tr>
     <tr><td>A synced copy of your app data, filed under a hash of a random key</td><td>To keep your devices the same</td></tr>
     <tr><td>The items in your calendar link (timed one-offs, project meetings, application dates), if you make one</td><td>So Google Calendar, or another calendar app, can read the link</td></tr>
     <tr><td>Your Moodle security key, if you connect Moodle</td><td>To show your courses in Academics</td></tr>
@@ -53,11 +54,17 @@
   else, except as needed to run these features, for security, or where the law requires it. No person
   reads it, unless you ask for help with your data, it is needed for security, or the law requires it.</p>
 
+  <h2>Apple user data</h2>
+  <p>In the iPhone and Mac apps you can sign in with Apple instead. Apple shares your Apple user ID, an
+  email address (your own, or a private relay address if you choose "Hide My Email") and, the first time
+  only, your name. They are used only to identify your account and to show who is signed in.</p>
+
   <h2>Who else handles your data</h2>
   <ul>
     <li><b>Cloudflare:</b> hosts the app and its database.</li>
     <li><b>Supabase:</b> hosts the Work Buddy, sharing, Gallery and Academics database.</li>
     <li><b>Google:</b> sign-in, and Google Calendar reads your calendar link if you add it there.</li>
+    <li><b>Apple:</b> sign-in, if you sign in with Apple.</li>
     <li><b>Moodle (LSE):</b> only if you connect it; the app only reads your courses.</li>
     <li><b>Notion:</b> the Applications tab reads one application tracker that the app's owner set up.</li>
   </ul>
@@ -72,9 +79,13 @@
       link" stops the old one. Remove the I Commit! calendar from Google Calendar too.</li>
     <li><b>Synced data:</b> "Delete the synced copy" removes it from the server. Deleted items are
       remembered as deleted for up to 180 days, so a device that was offline doesn't bring them back.</li>
-    <li><b>Everything else:</b> to delete your whole account and all its data, ask on the
-      <a href="https://github.com/cathyzmj/I-commit/issues">project's GitHub page</a>. It will be deleted
-      within 30 days.</li>
+    <li><b>Your whole account:</b> Menu → Account → <b>Delete account</b> deletes your account and
+      everything saved to it straight away: your synced data, calendar link, Moodle connection, and your
+      Our Tree, Five things, calendar sharing, Gallery and Academics data in Supabase. Trees you started
+      are deleted for your buddies too. Then delete the app, or clear the website's data in your browser,
+      to remove the copy on each device. If you can't sign in any more, ask on the
+      <a href="https://github.com/cathyzmj/I-commit/issues">project's GitHub page</a> and it will be
+      deleted within 30 days.</li>
   </ul>
 
   <h2>Security</h2>

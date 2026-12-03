@@ -18,11 +18,16 @@ A native Mac app around the web app plus a desktop widget.
    and copy `build/Build/Products/Release/Commitments.app` to /Applications.
 
 With a free Personal Team the signature lasts about a year; rebuild when it expires.
+Sign in with Apple (`Auth/AppleSignIn.swift`, entitlement `com.apple.developer.applesignin`) needs a paid
+Apple Developer account; with a free Personal Team, delete that entitlement from `project.yml` before
+running `xcodegen`. Setup for the server and Supabase: see "Sign in with Apple and Delete account" in
+the main README.
 
 ## iPhone
 
 The same project has an iPhone app (`ICommit`) and its home-screen widget (`ICommitWidget`). It shows the
-web app at `APP_HOST`, keeps an offline copy, opens Google sign-in in a Safari sheet, and feeds the widget.
+web app at `APP_HOST`, keeps an offline copy, opens Google sign-in in a Safari sheet, offers Sign in with
+Apple, and feeds the widget.
 
 - Simulator: `cd mac && xcodegen`, then run the `ICommit` scheme on an iPhone simulator.
 - To try a copy running on this Mac, add the launch argument `-home http://localhost:8766/` (debug builds only).

@@ -252,4 +252,19 @@ assert.equal((await as('han', 'select * from pact_five where day = $1', ['2026-0
 await db.exec(fs.readFileSync(new URL('../supabase/five-things.sql', import.meta.url), 'utf8')); // safe to run again
 await as('han', 'select leave_pact($1)', [grove]);
 assert.equal((await as('cathy', 'select distinct user_id from pact_five')).length, 1, 'leaving removes your entries');
+// --- delete account: the person and everything of theirs goes; everyone else keeps their own
+const delSql = fs.readFileSync(new URL('../supabase/delete-account.sql', import.meta.url), 'utf8');
+await db.exec(delSql);
+await db.exec(delSql); // safe to run again
+await fails(null, 'select delete_my_account()', [], /permission denied/);
+const count = async (sql, params) => Number((await db.query(sql, params)).rows[0].n);
+assert((await count('select count(*) n from public.pacts where created_by = $1', [ids.cathy])) > 0, 'Cathy has pacts to lose');
+await as('cathy', 'select delete_my_account()');
+assert.equal(await count('select count(*) n from auth.users where id = $1', [ids.cathy]), 0, 'gone from Supabase\'s users');
+for (const [table, col] of [['profiles', 'id'], ['pacts', 'created_by'], ['pact_members', 'user_id'], ['pact_days', 'user_id'], ['events', 'user_id'],
+  ['pact_five', 'user_id'], ['pact_task_ticks', 'user_id'], ['calendar_links', 'from_user'], ['calendar_links', 'to_user'], ['projects', 'owner']]) {
+  assert.equal(await count(`select count(*) n from public.${table} where ${col} = $1`, [ids.cathy]), 0, `nothing of Cathy's left in ${table}.${col}`);
+}
+assert.equal((await as('han', 'select * from profiles where id = $1', [ids.han])).length, 1, 'Han keeps their account');
+assert.equal(await count('select count(*) n from auth.users'), 2, 'only Cathy was deleted');
 console.log('ALL DATABASE RULE TESTS PASSED');

@@ -2,7 +2,9 @@
 //   /api/ics     calendar feed relay            (server/ics.mjs)
 //   /api/sync    sync between devices           (server/sync.mjs)
 //   /api/apps    Notion application tracker     (server/apps.mjs; secret NOTION_TOKEN)
-//   /api/login   Sign in with Google            (server/login.mjs; secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET)
+//   /api/login   Sign in with Google and Apple  (server/login.mjs; secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET;
+//                                                var APPLE_CLIENT_IDS: the apps' bundle ID, for Sign in with Apple)
+//   /api/account DELETE: delete your account     (server/account.mjs)
 //   /api/logo    find a company's icon          (server/logo.mjs)
 //   /api/moodle  read courses from Moodle       (server/moodle.mjs; optional env MOODLE_URL)
 //   /api/feed    private calendar link (.ics)   (server/feed.mjs)
@@ -11,6 +13,7 @@
 // Storage is the D1 database bound as DB (server/schema.sql).
 import { handle as ics } from './ics.mjs';
 import { handle as sync } from './sync.mjs';
+import { handleDelete as deleteAccount } from './account.mjs';
 import { handle as apps } from './apps.mjs';
 import { handle as login } from './login.mjs';
 import { handle as logo } from './logo.mjs';
@@ -28,7 +31,12 @@ export default {
       if (pathname === '/api/login' || pathname.startsWith('/api/login/')) {
         return await login(req, { store: d1Store(env.DB, 'login'), syncStore: d1Store(env.DB, 'sync'),
           env: { GOOGLE_CLIENT_ID: (env.GOOGLE_CLIENT_ID || '').trim(), GOOGLE_CLIENT_SECRET: (env.GOOGLE_CLIENT_SECRET || '').trim(),
+            APPLE_CLIENT_IDS: (env.APPLE_CLIENT_IDS || '').trim(),
             SUPABASE_URL: (env.SUPABASE_URL || '').trim(), SUPABASE_KEY: (env.SUPABASE_KEY || '').trim() } });
+      }
+      if (pathname === '/api/account') {
+        return await deleteAccount(req, { loginStore: d1Store(env.DB, 'login'), syncStore: d1Store(env.DB, 'sync'),
+          feedStore: d1Store(env.DB, 'feed'), moodleStore: d1Store(env.DB, 'moodle') });
       }
       if (pathname === '/api/moodle' || pathname === '/api/moodle/f') {
         return await moodle(req, { loginStore: d1Store(env.DB, 'login'), store: d1Store(env.DB, 'moodle'), env: { MOODLE_URL: (env.MOODLE_URL || '').trim() } });

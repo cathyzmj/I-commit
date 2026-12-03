@@ -12,6 +12,16 @@
 // callback has stored the result under that state (one use, 10 minutes). This works the same in a
 // browser tab, the iPhone home-screen app and the Mac app, which all open Google in a separate window.
 // Secrets: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET.
+//
+// Sign in with Apple (the iPhone and Mac apps only; Apple's rules want it next to Google there):
+//   POST /api/login/apple { identityToken, nonce, name }
+//        -> { syncKey, email, name, fresh, idToken, provider: 'apple' }
+// The app asks Apple itself (AuthenticationServices) with the SHA-256 of a random nonce and sends
+// Apple's identity token here. Its signature is checked against Apple's public keys, its audience
+// against APPLE_CLIENT_IDS (the apps' bundle ID, comma-separated if there are several), and its
+// nonce against the one the app made. Apple accounts are stored as "apple:<Apple's user ID>", so
+// they can never collide with a Google account. Apple sends the person's name only the first time,
+// so the app passes it along and an existing name is kept when none comes.
 import { syncStorageName } from './sync.mjs';
 
 const KEY_RE = /^[A-Za-z0-9_-]{32,128}$/;
@@ -35,6 +45,65 @@ function claims(idToken, clientId) {
   return { sub: String(c.sub), email: String(c.email).toLowerCase(), name: String(c.name || c.given_name || '').slice(0, 80) };
 }
 
+const b64urlBytes = (s) => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s).length + 3) % 4)), (c) => c.charCodeAt(0));
+const b64urlJSON = (s) => JSON.parse(new TextDecoder().decode(b64urlBytes(s)));
+export const APPLE_KEYS_URL = 'https://appleid.apple.com/auth/keys';
+
+// Checks an identity token from Sign in with Apple; { sub, email, name: '' } or null.
+async function appleClaims(token, { clientIds, nonce, fetchImpl }) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3) return null;
+  let head, c;
+  try { head = b64urlJSON(parts[0]); c = b64urlJSON(parts[1]); } catch { return null; }
+  if (head.alg !== 'RS256' || !head.kid) return null;
+  const keys = await fetchImpl(APPLE_KEYS_URL).then((r) => r.json()).catch(() => null);
+  const jwk = keys && Array.isArray(keys.keys) && keys.keys.find((k) => k.kid === head.kid);
+  if (!jwk) return null;
+  const key = await crypto.subtle.importKey('jwk', { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
+    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(parts[2]), enc.encode(`${parts[0]}.${parts[1]}`));
+  if (!ok || c.iss !== 'https://appleid.apple.com' || !clientIds.includes(c.aud) || !c.sub) return null;
+  if (!c.exp || c.exp * 1000 < Date.now() - 60e3) return null;
+  if (!nonce || c.nonce !== await hex(nonce)) return null; // the app asked Apple with the SHA-256 of its nonce
+  return { sub: `apple:${c.sub}`, email: c.email ? String(c.email).toLowerCase() : '', name: '' };
+}
+
+// Finds (or makes) the account for someone Google or Apple has just vouched for, and hands back its
+// data key. A new account keeps the data of a device that already syncs (and whose data isn't
+// someone else's account); otherwise it starts with a new, empty data key and this device uploads to it.
+async function accountFor(req, { store, syncStore }, who) {
+  const { sub } = who;
+  const user = await store.getWithMetadata(`user:${sub}`);
+  if (user) {
+    const email = who.email || user.data.email, name = who.name || user.data.name || '';
+    if (user.data.email !== email || user.data.name !== name) await store.setJSON(`user:${sub}`, { ...user.data, email, name });
+    return { syncKey: user.data.syncKey, email, name, fresh: false };
+  }
+  const { email, name } = who;
+  const bearer = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
+  let syncKey = null;
+  if (KEY_RE.test(bearer) && await syncStore.getWithMetadata(await syncStorageName(bearer)) && !(await store.getWithMetadata(`key:${await hex(bearer)}`))) syncKey = bearer;
+  const fresh = !syncKey;
+  if (fresh) syncKey = newKey();
+  const made = await store.setJSON(`user:${sub}`, { sub, email, name, syncKey, created: new Date().toISOString() }, { onlyIfNew: true });
+  if (!made.modified) return { syncKey: (await store.getWithMetadata(`user:${sub}`)).data.syncKey, email, name, fresh: false };
+  await store.setJSON(`key:${await hex(syncKey)}`, { sub });
+  return { syncKey, email, name, fresh };
+}
+
+async function apple(req, { store, syncStore, env, fetchImpl }) {
+  const clientIds = String(env.APPLE_CLIENT_IDS || '').split(',').map((s) => s.trim()).filter(Boolean);
+  if (!clientIds.length) return json(503, { error: 'Sign in with Apple isn’t set up on the server yet.', setup: true });
+  if (req.method !== 'POST') return json(405, { error: 'Method not allowed.' });
+  let body;
+  try { body = await req.json(); } catch { return json(400, { error: 'Expected JSON.' }); }
+  const who = await appleClaims(body.identityToken, { clientIds, nonce: String(body.nonce || ''), fetchImpl });
+  if (!who) return json(401, { error: 'Apple’s sign-in couldn’t be checked. Try again.' });
+  if (!who.email && !(await store.getWithMetadata(`user:${who.sub}`))) return json(400, { error: 'Apple didn’t share an email address. Try again.' });
+  who.name = String(body.name || '').trim().slice(0, 80);
+  return json(200, { ...await accountFor(req, { store, syncStore }, who), idToken: body.identityToken, provider: 'apple' });
+}
+
 function page(title, body) {
   return new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title>
 <body style="margin:0;font:16px/1.45 -apple-system,system-ui,sans-serif;background:#f4f7fb;color:#1b1f1d;display:flex;min-height:90vh;align-items:center;justify-content:center;text-align:center;padding:24px">
@@ -44,6 +113,7 @@ function page(title, body) {
 
 export async function handle(req, { store, syncStore, env, fetchImpl = fetch }) {
   const url = new URL(req.url);
+  if (url.pathname.endsWith('/apple')) return apple(req, { store, syncStore, env, fetchImpl });
   const clientId = env.GOOGLE_CLIENT_ID, secret = env.GOOGLE_CLIENT_SECRET;
   if (!clientId || !secret) return json(503, { error: 'Google sign-in isn’t set up on the server yet.', setup: true });
   if (!/\.apps\.googleusercontent\.com$/.test(clientId)) return json(503, { error: 'The Google Client ID on the server looks wrong (it should end in .apps.googleusercontent.com). Set GOOGLE_CLIENT_ID again.', setup: true });
@@ -51,6 +121,7 @@ export async function handle(req, { store, syncStore, env, fetchImpl = fetch }) 
   // devAuthUrl: only on the local test server, which stands in for Google's sign-in page.
   if (url.pathname.endsWith('/config')) {
     return json(200, { clientId, redirectUri: redirectUri(req), ...(env.DEV_AUTH_URL ? { devAuthUrl: env.DEV_AUTH_URL } : {}),
+      ...(env.APPLE_CLIENT_IDS ? { apple: true } : {}),
       ...(env.SUPABASE_URL && env.SUPABASE_KEY ? { supabase: { url: env.SUPABASE_URL, key: env.SUPABASE_KEY } } : {}) });
   }
 
@@ -82,22 +153,6 @@ export async function handle(req, { store, syncStore, env, fetchImpl = fetch }) 
   if (!rec) return json(200, { pending: true });
   await store.delete(`state:${state}`);
   if (Date.now() - rec.data.at > STATE_MS) return json(400, { error: 'That sign-in took too long. Try again.' });
-  const { sub, email, name, idToken } = rec.data;
-
-  const user = await store.getWithMetadata(`user:${sub}`);
-  if (user) {
-    if (user.data.email !== email || user.data.name !== name) await store.setJSON(`user:${sub}`, { ...user.data, email, name });
-    return json(200, { syncKey: user.data.syncKey, email, name, fresh: false, idToken });
-  }
-  // A new account. A device that already syncs (and whose data isn't someone else's account) keeps
-  // its data; otherwise the account starts with a new, empty data key and this device uploads to it.
-  const bearer = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '').trim();
-  let syncKey = null;
-  if (KEY_RE.test(bearer) && await syncStore.getWithMetadata(await syncStorageName(bearer)) && !(await store.getWithMetadata(`key:${await hex(bearer)}`))) syncKey = bearer;
-  const fresh = !syncKey;
-  if (fresh) syncKey = newKey();
-  const made = await store.setJSON(`user:${sub}`, { sub, email, name, syncKey, created: new Date().toISOString() }, { onlyIfNew: true });
-  if (!made.modified) return json(200, { syncKey: (await store.getWithMetadata(`user:${sub}`)).data.syncKey, email, name, fresh: false, idToken });
-  await store.setJSON(`key:${await hex(syncKey)}`, { sub });
-  return json(200, { syncKey, email, name, fresh, idToken });
+  const { idToken, ...who } = rec.data;
+  return json(200, { ...await accountFor(req, { store, syncStore }, who), idToken });
 }

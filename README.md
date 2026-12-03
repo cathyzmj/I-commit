@@ -60,6 +60,28 @@ add a **URL prefix** property for your app's address, choose **HTML file**, and 
 
 Open **⋯ → Google Calendar** to make the calendar link.
 
+### Sign in with Apple and Delete account (needed for the App Store)
+Apple's rules want **Sign in with Apple** next to Google in the iPhone and Mac apps (guideline 4.8),
+and a way to **delete your account** inside the app (5.1.1(v)). Both are built in; they need this setup once:
+
+1. **Apple Developer → Certificates, Identifiers & Profiles → Identifiers →** your app's ID
+   (`<BUNDLE_ID_PREFIX>.commitments`) → tick **Sign in with Apple** → Save. (Xcode's automatic
+   signing usually does this for you once the entitlement is in the project; check it's ticked.)
+2. Tell the server which app may sign in (several bundle IDs: separate them with commas):
+   ```bash
+   npx wrangler secret put APPLE_CLIENT_IDS   # e.g. com.yourname.commitments
+   ```
+3. **Supabase → Authentication → Sign In / Providers → Apple →** turn it on and put the same bundle ID
+   in **Client IDs**. Nothing else is needed for sign-in from the apps (no Services ID or secret key).
+4. **Supabase → SQL Editor:** run `supabase/delete-account.sql` (adds `delete_my_account()`).
+5. Deploy (`npm run deploy`), then rebuild the apps: `cd mac && xcodegen`, then Archive in Xcode.
+
+The Apple button appears only in the apps (version 1.2 on), after the server says it's set up. On the
+website, sign-in stays Google only. Delete account is on Menu → Account for everyone: it deletes the
+Supabase data first, then everything on the server (`DELETE /api/account`), then the copy on that device.
+Someone who signs in with Apple and hides their email gets a private relay address, so a buddy can't
+invite them by Gmail; they can still send invites to others.
+
 ## Privacy
 Your data stays on your devices. With sync on, a copy is stored in your own Cloudflare D1 database
 under a hash of your private sync key. With the calendar link on, the items

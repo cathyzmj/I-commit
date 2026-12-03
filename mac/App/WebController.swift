@@ -3,8 +3,8 @@ import WebKit
 import WidgetKit
 
 /// Hosts the web app (at AppHost from Info.plist, set in Local.xcconfig) in a WKWebView and bridges it to the Mac:
-/// widget updates, Save/Open panels, alerts and opening outside links in their own apps (Google
-/// sign-in opens in your browser; the page notices when it's done).
+/// widget updates, Save/Open panels, alerts, Sign in with Apple, and opening outside links in their own
+/// apps (Google sign-in opens in your browser; the page notices when it's done).
 @MainActor
 final class WebController: NSObject, ObservableObject {
     static let home: URL = {
@@ -12,6 +12,7 @@ final class WebController: NSObject, ObservableObject {
         return URL(string: "https://\(host)/")!
     }()
     let webView: WKWebView
+    private lazy var appleSignIn = AppleSignIn { [weak self] in self?.webView.window }
 
     /// Injected into the page: whenever the app's data changes, send the widget summary to Swift.
     /// widgetSnapshot() and state are globals defined by the page's app.js.
@@ -38,7 +39,7 @@ final class WebController: NSObject, ObservableObject {
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
-        config.applicationNameForUserAgent = "CommitmentsMac/1.1"
+        config.applicationNameForUserAgent = "CommitmentsMac/1.2" // 1.2: Sign in with Apple (app.js nativeApple)
         let content = WKUserContentController()
         content.addUserScript(WKUserScript(source: Self.bridgeScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController = content
@@ -85,6 +86,11 @@ final class WebController: NSObject, ObservableObject {
             }
         case "reminders-test":
             Reminders.shared.test()
+        case "apple-signin":
+            guard let nonce = body["nonce"] as? String else { return }
+            appleSignIn.start(nonce: nonce) { [weak self] result in
+                Task { @MainActor in _ = try? await self?.webView.evaluateJavaScript(AppleSignIn.script(result)) }
+            }
         default:
             break
         }
