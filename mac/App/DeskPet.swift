@@ -60,7 +60,7 @@ final class DeskPet: NSObject {
         showIfReady()
         guard timers.isEmpty else { return }
         timers = [
-            Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { _ in MainActor.assumeIsolated { DeskPet.shared.redraw() } },
+            Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { _ in MainActor.assumeIsolated { DeskPet.shared.redraw() } },
             Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in MainActor.assumeIsolated { DeskPet.shared.readPage() } },
         ]
         timers.forEach { RunLoop.main.add($0, forMode: .common) } // keep moving while a menu is open or it's dragged
@@ -210,7 +210,7 @@ final class DeskPet: NSObject {
         let (pose, sign) = mood()
         let frames = pet.frames[pose] ?? []
         guard !frames.isEmpty else { return }
-        let step = ["sit": 0.6, "run": 0.11, "sleep": 0.8][pose] ?? 0.6 // the same pace as on the progress bar
+        let step = ["sit": 0.6, "run": 0.125, "sleep": 0.8][pose] ?? 0.6 // the same pace as on the progress bar
         let frame = frames[Int(Date().timeIntervalSince(born) / step) % frames.count]
         view.show(frame, mirrored: view.dragging && view.headingLeft, sign: sign.flatMap { pictures.signs[$0] }, signAt: pet.x)
         view.setAccessibilityLabel("Desktop pet. Double-click to open I Commit!")

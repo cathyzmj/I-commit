@@ -5366,7 +5366,7 @@ let barMode = 'today';
 try { barMode = localStorage.getItem('barMode') === 'week' ? 'week' : 'today'; } catch {}
 // The app ships with no animal pictures of its own. You load a "pet file" (your own pictures, already cut into
 // frames), and it stays on this device: never synced or uploaded. The Mac app's desktop pet reads it from here.
-const PET_MS = { sit: 600, run: 110, sleep: 800 };
+const PET_MS = { sit: 600, run: 125, sleep: 800 };
 const PET_PNG = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
 let petPack = null, petReady = false, petId = '';
 try { petId = (JSON.parse(localStorage.getItem('pet') || 'null') || {}).id || ''; } catch {}
@@ -5456,7 +5456,7 @@ function barAim(p) {
   if (barAt === null || stillPets()) { barAt = p; barMove = null; } else if (p !== aim) {
     const from = barValue();
     barAt = from;
-    barMove = { from, to: p, t0: performance.now(), ms: Math.min(2600, 1100 + Math.abs(p - from) * 20) };
+    barMove = { from, to: p, t0: performance.now(), ms: Math.min(4500, 2200 + Math.abs(p - from) * 28) }; // an easy trot, not a dash
   }
   return barValue();
 }
