@@ -2640,8 +2640,11 @@ function moveOnceItem(id, oldDate, newDate) {
   delete from.items[id];
 }
 function removeCommitment(id) {
+  const had = puzEarned();
   state.commitments = state.commitments.filter((x) => x.id !== id);
   for (const w of Object.values(state.weeks)) delete w.items[id];
+  const lost = had - puzEarned(); // jigsaw pieces it had earned stay yours
+  if (lost > 0) { puz.bank = (puz.bank || 0) + lost; puzSave(); }
 }
 
 function deleteCommitment(id) {
@@ -6021,7 +6024,17 @@ function puzEarned() {
     }
   }
   for (const p of projects || []) if (p.done_on && p.done_on >= start) n += puzProjectPieces(p);
-  return n;
+  return n + (puz.bank || 0);
+}
+// Pieces already in your jigsaws are never owed back. Deleting a task keeps what it earned (removeCommitment);
+// a shortfall left from before that is written off once, so your next tick earns pieces again. It waits for
+// the cloud copy and your projects, so it isn't worked out from half-loaded data.
+function puzSettle() {
+  if (puz.settled || (sbUser && (projects === null || (!puzLoaded && !puzCloudOff)))) return;
+  const short = puz.archive.length * PUZ_A + (puz.cur ? puz.cur.placed.length : 0) - puzEarned();
+  if (short > 0) puz.bank = (puz.bank || 0) + short;
+  puz.settled = true;
+  puzSave();
 }
 function puzStatus() {
   if (puzMemo === null) puzMemo = puzEarned();
@@ -6514,6 +6527,7 @@ const dayFull = (d) => { const el = d && $app.querySelector(`[data-wday="${d}"] 
 // Runs a tick (or untick) on This week: Undo to take it back, and ribbons round the day if that finished it.
 function tickOnPlan(el, fn) {
   const day = el.closest('[data-wday]') && el.closest('[data-wday]').dataset.wday, was = dayFull(day), before = snapState();
+  puzSettle();
   const on = !(el.closest('.done') || el.classList.contains('done')), had = puzEarned();
   fn();
   buzz();
