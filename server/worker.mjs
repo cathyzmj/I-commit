@@ -8,6 +8,7 @@
 //   /api/logo    find a company's icon          (server/logo.mjs)
 //   /api/moodle  read courses from Moodle       (server/moodle.mjs; optional env MOODLE_URL)
 //   /api/feed    private calendar link (.ics)   (server/feed.mjs)
+//   /api/nudge   notify your tree buddies' iPhones (server/push.mjs; secrets APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID, APNS_TOPIC)
 //   /google….html  proves to Google Search Console that this site is yours (optional var
 //                  GOOGLE_SITE_VERIFICATION: the file name Search Console gives, e.g. google1a2b3c4d.html)
 // Storage is the D1 database bound as DB (server/schema.sql).
@@ -19,6 +20,7 @@ import { handle as login } from './login.mjs';
 import { handle as logo } from './logo.mjs';
 import { handle as moodle } from './moodle.mjs';
 import { handle as feed } from './feed.mjs';
+import { handle as nudge } from './push.mjs';
 import { d1Store } from './d1-store.mjs';
 
 export default {
@@ -45,6 +47,9 @@ export default {
         case '/api/ics': return await ics(req);
         case '/api/sync': return await sync(req, d1Store(env.DB, 'sync'));
         case '/api/logo': return await logo(req, { loginStore: d1Store(env.DB, 'login') });
+        case '/api/nudge': return await nudge(req, { env: {
+          APNS_KEY: env.APNS_KEY || '', APNS_KEY_ID: (env.APNS_KEY_ID || '').trim(), APNS_TEAM_ID: (env.APNS_TEAM_ID || '').trim(), APNS_TOPIC: (env.APNS_TOPIC || '').trim(),
+          SUPABASE_URL: (env.SUPABASE_URL || '').trim(), SUPABASE_KEY: (env.SUPABASE_KEY || '').trim() } });
         case '/api/apps': return await apps(req, {
           syncStore: d1Store(env.DB, 'sync'), loginStore: d1Store(env.DB, 'login'),
           env: { NOTION_TOKEN: env.NOTION_TOKEN, NOTION_APPS_DATABASE: env.NOTION_APPS_DATABASE, APPS_OWNER_EMAIL: env.APPS_OWNER_EMAIL },

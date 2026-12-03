@@ -1,4 +1,4 @@
-// Crayon doodles for Our Tree's calendar: fruit, flowers, a sprout and a little tree, in one waxy colour.
+// Crayon doodles for Our Tree's calendar: the tree at each stage, and every fruit it can grow, in one waxy colour.
 (() => {
   function seeded(text) {
     let h = 2166136261;
@@ -96,11 +96,64 @@
       for (const [dx, dy] of [[-11, -8], [11, -9]]) { const l = leaf(22, 26, dx, dy); shade(c, l, r, 0.4, 2.6); stroke(c, l, 1.8, r); }
       stroke(c, curve([11, 40], [17, 36], [28, 36], [33, 40]), 2, r);
     },
-    tree(c, r) {
+    seed(c, r) {
+      const s = oval(22, 29, 6.5, 4.6, -0.45); shade(c, s, r, 0.75, 2.4); stroke(c, s, 2.1, r);
+      stroke(c, [[19.5, 30.5], [24.5, 27.5]], 1.4, r, 0.5);
+      stroke(c, curve([7, 38], [15, 34], [29, 34], [37, 38]), 2, r);
+    },
+    dot(c, r) { const o = oval(22, 24, 4.2, 4); shade(c, o, r, 0.9, 1.8); stroke(c, o, 1.8, r); },
+    seedling(c, r) {
+      stroke(c, curve([22, 39], [21, 32], [23, 24], [22, 15]), 2.2, r);
+      for (const [y, dx, dy] of [[31, -11, -5], [29, 10, -6], [21, -9, -7], [18, 9, -8]]) { const l = leaf(22, y, dx, dy); shade(c, l, r, 0.4, 2.6); stroke(c, l, 1.7, r); }
+      stroke(c, curve([10, 41], [17, 37], [28, 37], [34, 41]), 2, r);
+    },
+    sapling(c, r) {
+      stroke(c, curve([22, 41], [21, 35], [23, 29], [22, 24]), 2.4, r);
+      const top = curve([22, 25], [12, 27], [10, 16], [17, 13], [17, 6], [28, 6], [27, 13], [35, 15], [33, 27], [22, 25]);
+      shade(c, top, r, 0.35, 3.2); stroke(c, top, 2.1, r);
+      stroke(c, curve([10, 42], [17, 39], [28, 39], [34, 42]), 2, r);
+    },
+    youngtree(c, r) { DOODLES.tree(c, r, false); },
+    flowertree(c, r) {
+      DOODLES.tree(c, r, false);
+      for (const [x, y] of [[13, 21], [25, 11], [32, 23], [20, 24], [33, 13]]) for (let i = 0; i < 5; i++) { const a = (i / 5) * 6.283; stroke(c, oval(x + Math.cos(a) * 2.2, y + Math.sin(a) * 2.2, 1.6, 1.6), 1.1, r); }
+    },
+    budtree(c, r) { DOODLES.tree(c, r, true); },
+    orange(c, r) {
+      const o = oval(22, 25, 14, 13.5); shade(c, o, r); stroke(c, o, 2.3, r);
+      for (const [x, y] of [[16, 22], [27, 20], [21, 30], [29, 29]]) stroke(c, [[x, y], [x + 0.6, y + 0.6]], 1.6, r, 0.7);
+      stroke(c, leaf(23, 12, 10, -5), 1.7, r); stroke(c, [[22, 12], [22, 9]], 2, r);
+    },
+    peach(c, r) {
+      const body = curve([22, 13], [30, 8], [40, 16], [37, 27], [34, 37], [26, 40], [22, 40], [18, 40], [8, 37], [7, 27], [4, 16], [14, 8], [22, 13]);
+      shade(c, body, r, 0.45); stroke(c, body, 2.3, r); stroke(c, curve([22, 14], [26, 22], [26, 32], [22, 39]), 1.6, r, 0.7);
+      stroke(c, leaf(22, 12, -11, -6), 1.7, r);
+    },
+    plum(c, r) {
+      const o = oval(22, 26, 12, 14, 0.35); shade(c, o, r, 0.7, 2.6); stroke(c, o, 2.3, r);
+      stroke(c, curve([18, 14], [24, 20], [25, 30], [21, 39]), 1.5, r, 0.6); stroke(c, curve([20, 13], [21, 9], [23, 7], [26, 5]), 2, r);
+    },
+    pomegranate(c, r) {
+      const o = oval(22, 27, 14, 13); shade(c, o, r, 0.6); stroke(c, o, 2.3, r);
+      stroke(c, [[16, 15], [17, 9], [20, 13], [22, 7], [24, 13], [27, 9], [28, 15]], 2, r);
+    },
+    blueberry(c, r) {
+      for (const [x, y, s] of [[15, 28, 8], [29, 29, 7.5], [22, 17, 7]]) { const o = oval(x, y, s, s); shade(c, o, r, 0.75, 2.4); stroke(c, o, 2, r);
+        for (let i = 0; i < 5; i++) { const a = (i / 5) * 6.283; stroke(c, [[x, y - s * 0.55], [x + Math.cos(a) * 1.8, y - s * 0.55 + Math.sin(a) * 1.8]], 1, r); } }
+    },
+    fig(c, r) {
+      const body = curve([22, 9], [26, 14], [37, 22], [35, 32], [33, 40], [11, 40], [9, 32], [7, 22], [18, 14], [22, 9]);
+      shade(c, body, r, 0.55); stroke(c, body, 2.3, r); stroke(c, [[22, 9], [22, 5]], 2, r);
+    },
+    mango(c, r) {
+      const body = curve([10, 20], [12, 8], [30, 6], [36, 18], [41, 30], [30, 41], [20, 37], [11, 34], [12, 28], [10, 20]);
+      shade(c, body, r, 0.45); stroke(c, body, 2.3, r); stroke(c, leaf(18, 10, -9, -6), 1.7, r);
+    },
+    tree(c, r, dots = true) {
       const top = curve([14, 29], [5, 30], [3, 19], [11, 16], [9, 7], [19, 2], [24, 8], [31, 2], [39, 9], [35, 16], [43, 19], [40, 31], [30, 28], [27, 33], [17, 33], [14, 29]);
       shade(c, top, r, 0.32, 3.4); stroke(c, top, 2.2, r);
       stroke(c, [[19, 31], [18, 42]], 2.4, r); stroke(c, [[26, 31], [27, 42]], 2.4, r); stroke(c, [[12, 43], [33, 42]], 2, r);
-      for (const [x, y] of [[14, 20], [27, 14], [31, 24], [21, 24]]) { const o = oval(x, y, 3, 3); shade(c, o, r, 1, 1.8); stroke(c, o, 1.6, r); }
+      if (dots) for (const [x, y] of [[14, 20], [27, 14], [31, 24], [21, 24]]) { const o = oval(x, y, 3, 3); shade(c, o, r, 1, 1.8); stroke(c, o, 1.6, r); }
     },
   };
 

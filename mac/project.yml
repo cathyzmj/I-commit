@@ -13,7 +13,7 @@ options:
 settings:
   base:
     MARKETING_VERSION: "1.1"
-    CURRENT_PROJECT_VERSION: "3"
+    CURRENT_PROJECT_VERSION: "5"
     SWIFT_VERSION: "5.0"
     CODE_SIGN_STYLE: Automatic
     ENABLE_HARDENED_RUNTIME: NO
@@ -114,6 +114,7 @@ targets:
         com.apple.developer.applesignin: [Default]
         com.apple.security.application-groups:
           - group.$(BUNDLE_ID_PREFIX).commitments
+        aps-environment: development # Xcode switches it to production for TestFlight
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BUNDLE_ID_PREFIX).commitments

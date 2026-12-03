@@ -546,6 +546,8 @@ function render() {
     : route.id || route.page ? '' : (HOME_AREAS.find((a) => a.tabs.includes(route.tab)) || {}).key || '';
   if (fiveJump && document.getElementById('fiveCard')) { fiveJump = false; setTimeout(goToFive, 80); }
   layoutGarden();
+  updateStick();
+  applyNight();
   if (['plan', 'today', 'home'].includes(route.tab)) puzzleNotify();
   if (route.page === 'project') scrollTimeline();
 }
@@ -1392,11 +1394,37 @@ async function sbSignIn(idToken, { provider = 'google', nonce } = {}) {
   return true;
 }
 async function sbSignOut() {
+  if (sb && sbUser && pushDevice) { try { await sb.rpc('push_unregister', { p_token: pushDevice.token }); } catch { /* offline */ } }
+  try { localStorage.removeItem('pushSaved'); } catch {}
   if (sb) { try { await sb.auth.signOut(); } catch { /* offline */ } }
   sbUser = null; myProfile = null; buddyView = null; myInvites = []; calPeople = []; sharedCache.clear(); unsubscribeBuddy();
   projects = null; projectsError = null; projBoards.clear(); acadReset();
 }
 const sbErr = (error) => (error && error.message ? error.message.replace(/^.*?exception:\s*/i, '') : 'Something went wrong.');
+
+// ---------- Notifications from your buddy (iPhone app; supabase/push.sql, server/push.mjs) ----------
+// The iPhone app hands over this phone's push address; it's saved against whoever is signed in (once a day).
+let pushDevice = window.__pushToken || null;
+function nativePushToken(token, env) { pushDevice = { token, env }; savePushDevice(); }
+async function savePushDevice() {
+  if (!pushDevice || !sb || !sbUser) return;
+  const key = `${pushDevice.token}:${sbUser.id}:${todayISO()}`;
+  try { if (localStorage.getItem('pushSaved') === key) return; } catch {}
+  const { error } = await sb.rpc('push_register', { p_token: pushDevice.token, p_env: pushDevice.env, p_platform: 'ios' });
+  if (!error) try { localStorage.setItem('pushSaved', key); } catch {}
+}
+// Asks the server to notify your buddies. Returns { sent, error }; sent is 0 when nobody has the app.
+async function sendNudge(kind) {
+  if (!buddyView || !sb) return { sent: 0 };
+  try {
+    const { data } = await sb.auth.getSession();
+    const token = data.session && data.session.access_token;
+    if (!token) return { sent: 0 };
+    const r = await fetch('/api/nudge', { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ pact: buddyView.id, kind }) });
+    const out = await r.json().catch(() => ({}));
+    return { sent: out.sent || 0, error: r.ok || r.status === 503 ? '' : out.error || '' };
+  } catch { return { sent: 0 }; }
+}
 
 // Loads your profile, invites and pact (with members and the last 120 days of ticks).
 async function refreshBuddy() {
@@ -1404,6 +1432,7 @@ async function refreshBuddy() {
   if (!db) return;
   if (!sbUser) { const { data } = await db.auth.getSession(); sbUser = data.session ? data.session.user : null; }
   if (!sbUser) { buddyView = null; myInvites = []; myProfile = null; rerenderBuddy(); return; }
+  savePushDevice();
   try {
     const [prof, inv, mem, people] = await Promise.all([
       db.from('profiles').select('*').eq('id', sbUser.id).maybeSingle(),
@@ -1566,6 +1595,7 @@ function treeHistory(p, today = todayISO()) {
   const good = (d) => { const ms = p.members.filter((m) => !m.joined || m.joined <= d); return ms.length > 0 && ms.every((m) => m.days[d]); };
   const yard = [];
   const fresh = () => ({ planted: null, good: 0, missed: 0, ended: null, state: 'seed' });
+  const stageOn = {}; // a day the tree grew -> { k: how many good days it had then, seed }
   let t = fresh();
   const finish = (d, state) => {
     t.ended = d; t.state = state; t.seed = `${p.id}${t.planted}`; t.fruit = treeFruit(t.seed);
@@ -1575,6 +1605,7 @@ function treeHistory(p, today = todayISO()) {
     if (good(d)) {
       if (!t.planted) t.planted = d;
       t.good++; t.missed = 0;
+      stageOn[d] = { k: t.good, seed: `${p.id}${t.planted}` };
       if (t.good >= TREE_DAYS) finish(d, 'fruit');
     } else if (t.planted && d < today) {
       if (++t.missed >= TREE_MISS) finish(d, 'withered');
@@ -1589,7 +1620,7 @@ function treeHistory(p, today = todayISO()) {
     cur.seed = `${p.id}${t.planted || 'next'}`;
     cur.fruit = treeFruit(cur.seed);
   }
-  return { cur, yard, goodToday: good(today) };
+  return { cur, yard, stageOn, goodToday: good(today) };
 }
 async function loadPactTasks(p) { // p.tasks stays null until supabase/tree.sql has been run
   const day = todayISO();
@@ -1755,6 +1786,7 @@ async function saveFive(form) {
   fiveDraft = null; fiveSel = null; fiveMonth = null;
   document.activeElement.blur();
   toast('Five things saved');
+  sendNudge('five').then(({ sent }) => { if (sent) toast(`Five things saved · ${p.members.filter((m) => !m.me).map((m) => m.name.split(' ')[0]).join(' & ')} will get a notification`); });
   tickFiveRoutine(day);
   if (day !== todayISO()) await tickFiveFor(p, day); // after midnight but before 2am: it's still yesterday's
   await refreshBuddy(); // buddyAutoTick() then ticks today's task for you
@@ -1797,26 +1829,33 @@ function fiveFormHtml(p, others) {
   </section>`;
 }
 // What the calendar draws on a day.
-function fiveMark(p, day, grown) {
-  if (grown.has(day)) return 'tree';
+// What the calendar draws on a day: the tree as it was that day if it grew (the fruit itself on its last day),
+// otherwise a seed if all of you wrote, or a dot if some of you did.
+const STAGE_DOODLES = ['seed', 'sprout', 'seedling', 'sapling', 'youngtree', 'flowertree', 'budtree'];
+const FRUIT_DOODLE = { 'golden apple': 'apple' };
+function fiveMark(p, day, stageOn) {
+  const s = stageOn[day];
+  if (s) {
+    if (s.k >= TREE_DAYS) { const f = treeFruit(s.seed); return { doodle: FRUIT_DOODLE[f.name] || f.name, says: `the tree grew its fruit: ${f.name}` }; }
+    return { doodle: STAGE_DOODLES[s.k], says: `the tree grew: ${TREE_STAGES[s.k].toLowerCase()}` };
+  }
   const wrote = p.five.days.get(day);
-  if (!wrote) return '';
+  if (!wrote) return { doodle: '', says: 'nothing written' };
   const here = p.members.filter((m) => !m.joined || m.joined <= day);
-  return here.every((m) => wrote.has(m.id)) ? 'both' : 'sprout';
+  return here.every((m) => wrote.has(m.id)) ? { doodle: 'seed', says: 'all of you wrote' } : { doodle: 'dot', says: 'some of you wrote' };
 }
-function fiveCalendarHtml(p, others, yard) {
+function fiveCalendarHtml(p, others, h) {
   if (!p.five) return '';
   const today = todayISO(), month = fiveMonth || today.slice(0, 7), first = `${month}-01`;
   const sel = fiveSel || fiveDay();
-  const grown = new Set(yard.filter((t) => t.state === 'fruit').map((t) => t.ended));
   const months = [TREE_EPOCH.slice(0, 7), ...[...p.five.days.keys()].map((d) => d.slice(0, 7))].sort();
   const prev = addDaysISO(first, -1).slice(0, 7), next = addDaysISO(first, 32).slice(0, 7);
   const count = Number(addDaysISO(`${next}-01`, -1).slice(8));
   const cells = Array.from({ length: count }, (_, i) => {
-    const day = `${month}-${String(i + 1).padStart(2, '0')}`, mark = day <= today ? fiveMark(p, day, grown) : '';
-    const says = { tree: 'a tree finished growing', both: others.length ? 'all of you wrote' : 'written', sprout: 'some of you wrote' }[mark] || 'nothing written';
+    const day = `${month}-${String(i + 1).padStart(2, '0')}`, mark = day <= today ? fiveMark(p, day, h.stageOn) : { doodle: '', says: '' };
+    const says = mark.says || 'nothing written';
     return `<button type="button" class="five-day ${day === today ? 'today' : ''} ${day === sel ? 'sel' : ''}" data-act="five-day" data-day="${day}" ${day > today ? 'disabled' : ''}
-      aria-label="${fmtShort(day)}: ${says}" aria-pressed="${day === sel}"><span>${i + 1}</span><canvas data-crayon="${mark === 'both' ? 'pick' : mark}" data-seed="${p.id}${day}" ${day === today ? 'data-ring="1"' : ''}></canvas></button>`;
+      aria-label="${fmtShort(day)}: ${says}" aria-pressed="${day === sel}"><span>${i + 1}</span><canvas data-crayon="${mark.doodle}" data-seed="${p.id}${day}" ${day === today ? 'data-ring="1"' : ''}></canvas></button>`;
   }).join('');
   const name = fmtDay(parseISO(first), { month: 'long', ...(month.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {}) });
   const rows = p.five.rows[sel] || {}, wrote = p.five.days.get(sel) || new Set();
@@ -1831,7 +1870,7 @@ function fiveCalendarHtml(p, others, yard) {
       </div>
       <canvas class="five-under" data-underline aria-hidden="true"></canvas>
       <div class="five-grid">${DAY_NAMES.map((d) => `<div class="five-dow" aria-hidden="true">${d[0]}</div>`).join('')}${'<div></div>'.repeat(dayIndexOf(first))}${cells}</div>
-      <div class="five-key">${[['apple', others.length ? 'All of you' : 'Written'], ['sprout', 'Some of you'], ['tree', 'Tree grown']].map(([k, l]) => `<div><canvas data-crayon="${k}" data-seed="key" aria-hidden="true"></canvas>${l}</div>`).join('')}</div>
+      <div class="five-key">${[['sapling', 'The tree that day'], ['seed', others.length ? 'All of you wrote' : 'Written'], ...(others.length ? [['dot', 'Some of you']] : [])].map(([k, l]) => `<div><canvas data-crayon="${k}" data-seed="key" aria-hidden="true"></canvas>${l}</div>`).join('')}</div>
     </section>
     <section class="gd-card five-read" data-section="Read" aria-live="polite">
       <div class="card-head"><h2 class="hand">${fmtDay(parseISO(sel), { day: 'numeric', month: 'long' })}</h2><span class="hint">tap a day to read it</span></div>
@@ -2069,10 +2108,28 @@ function inviteLine() {
   return '';
 }
 const has3d = () => !!(window.Garden3D && Garden3D.supported());
+// The island's look: snow from December to February (or always, or never), and a cat and/or a dog.
+let island = { season: 'auto', cat: false, dog: false };
+try { island = { ...island, ...JSON.parse(localStorage.getItem('island') || '{}') }; } catch {}
+const islandWinter = () => (island.season === 'winter' ? true : island.season === 'summer' ? false : [11, 0, 1].includes(new Date().getMonth()));
+function islandHtml() {
+  const chip = (act, val, on, label) => `<button class="mini-btn ${on ? 'on' : ''}" data-act="${act}" data-v="${val}" aria-pressed="${on}">${label}</button>`;
+  return `<section class="gd-card island" data-section="Island">
+    <div class="card-head"><h2>Island</h2></div>
+    <div class="isl-row"><span>Season</span><div>${chip('isl-season', 'auto', island.season === 'auto', 'Follow the date')}${chip('isl-season', 'winter', island.season === 'winter', 'Winter')}${chip('isl-season', 'summer', island.season === 'summer', 'No snow')}</div></div>
+    <div class="isl-row"><span>Pets</span><div>${chip('isl-pet', 'cat', island.cat, 'Cat')}${chip('isl-pet', 'dog', island.dog, 'Dog')}</div></div>
+    <p class="help">Only on this device.</p>
+  </section>`;
+}
+function setIsland(k, v) {
+  if (k === 'season') island.season = v; else island[v] = !island[v];
+  try { localStorage.setItem('island', JSON.stringify(island)); } catch {}
+  render();
+}
 // What the 3D garden shows: the tree's state, who's done, the grown trees and the words on its labels and cards.
 function gardenData() {
   const p = buddyView && sbUser ? buddyView : null;
-  if (!p) return { stage: 4, wilt: false, fruit: '#d9483b', people: { me: false, buddy: null }, yard: [], who: '<b>Our Tree</b><small>Plant a seed together</small>', side: '', places: [], panels: {} };
+  if (!p) return { winter: islandWinter(), pets: island, stage: 4, wilt: false, fruit: '#d9483b', people: { me: false, buddy: null }, yard: [], who: '<b>Our Tree</b><small>Plant a seed together</small>', side: '', places: [], panels: {} };
   const today = todayISO(), h = treeHistory(p), { cur, yard } = h, streak = pactStreak(p);
   const me = p.members.find((m) => m.me) || { days: {} }, buddy = p.members.find((m) => !m.me);
   const others = p.members.filter((m) => !m.me), name = buddy ? buddy.name : '';
@@ -2110,6 +2167,7 @@ function gardenData() {
         : `<h2>Mailbox</h2><p>${escapeHtml(name)} hasn’t finished today yet.</p><button class="g3-go" data-act="buddy-nudge">Nudge ${escapeHtml(name)} 👀</button>`,
   };
   return {
+    winter: islandWinter(), pets: { cat: island.cat, dog: island.dog },
     stage: cur.good, wilt: cur.state === 'wilted', fruit: cur.fruit.color,
     people: { me: !!me.days[today], buddy: buddy ? !!buddy.days[today] : null },
     yard: yard.map((t) => ({ state: t.state, good: t.good, fruit: t.fruit.color, seed: t.seed })),
@@ -2168,6 +2226,9 @@ function gardenTasksHtml(p, me, others) {
     <div class="gd-people">${[me, ...others].map((m) => { const d = m.days[today]; return `<div class="gd-person ${d ? 'done' : ''}"><b>${m.me ? 'You' : escapeHtml(m.name)}</b><span>${d ? `All done ${timeOf(d)}${d.n ? ` · “${escapeHtml(d.n)}”` : ''}` : 'Not finished yet'}</span></div>`; }).join('')}</div>
     ${mineToday ? `<form class="inline bnote" data-form="buddy-note"><input name="note" maxlength="140" placeholder="Leave a note, e.g. SHL numerical 14/18" value="${escapeHtml(mineToday.n || '')}"><button class="mini-btn" type="submit">Save note</button></form>` : ''}
     ${waiting.length ? `<button class="btn full" data-act="buddy-nudge">Nudge ${escapeHtml(waiting.map((m) => m.name).join(' & '))} 👀</button>` : ''}
+    ${others.length && nativeBridge() && notifyAllowed !== true ? (notifyAllowed === false
+      ? `<p class="help">Notifications are off for I Commit!, so ${escapeHtml(others[0].name.split(' ')[0])}’s nudges won’t show. Turn them on in Settings → Notifications.</p>`
+      : `<button class="btn full push-allow" data-act="push-allow">Get ${escapeHtml(others[0].name.split(' ')[0])}’s nudges on this phone 🔔</button>`) : ''}
   </section>`;
 }
 function gardenYardHtml(yard, three) {
@@ -2223,8 +2284,9 @@ function buddyTabHtml() {
     <p class="gd-say ${cur.state}">${gardenSay(h)}${!others.length ? ` ${p.invited.length ? `Waiting for ${escapeHtml(p.invited.join(' & '))} to accept; until then your own days grow it.` : 'Invite your buddy below.'}` : ''}</p>
     ${fiveFormHtml(p, others)}
     ${gardenTasksHtml(p, me, others)}
-    ${fiveCalendarHtml(p, others, h.yard)}
+    ${fiveCalendarHtml(p, others, h)}
     ${gardenYardHtml(h.yard, three)}
+    ${three ? islandHtml() : ''}
     <details class="gd-card" data-section="Settings" ${others.length || p.invited.length ? '' : 'open'}>
       <summary><h2>Invite & settings</h2></summary>
       <form class="inline binvite" data-form="buddy-email"><input name="email" type="email" inputmode="email" autocapitalize="off" autocorrect="off" placeholder="Invite by Gmail, e.g. han@gmail.com"><button class="btn primary" type="submit">Invite</button></form>
@@ -3569,7 +3631,7 @@ function nativeNotifyResult(allowed) {
   notifyAllowed = !!allowed;
   sentReminders = '';
   pushDeviceReminders();
-  if (route.page === 'notify' && !typing()) render();
+  if ((route.page === 'notify' || route.tab === 'buddy') && !typing()) render();
 }
 if (nativeBridge()) {
   setInterval(pushDeviceReminders, 15e3);
@@ -5241,18 +5303,45 @@ function whiteboardColHtml() {
 // once everything is done.
 let barMode = 'today';
 try { barMode = localStorage.getItem('barMode') === 'week' ? 'week' : 'today'; } catch {}
-const CRITTER = `<svg viewBox="0 0 40 30" aria-hidden="true">
-  <g class="cr-body">
-    <ellipse class="cr-leg back" cx="10" cy="25" rx="3.6" ry="2"/><ellipse class="cr-leg front" cx="22" cy="25.5" rx="2.8" ry="1.8"/>
-    <circle cx="4.5" cy="17" r="3.2" class="cr-tail"/>
-    <ellipse cx="15" cy="18.5" rx="10.5" ry="7.2"/>
-    <g class="cr-head"><ellipse cx="25" cy="3.8" rx="2.1" ry="5.4" transform="rotate(-14 25 9)"/><ellipse cx="29.2" cy="4.2" rx="2.1" ry="5.4" transform="rotate(12 29 9)"/>
-      <ellipse cx="25" cy="4.4" rx="0.9" ry="3.6" transform="rotate(-14 25 9)" class="cr-in"/><ellipse cx="29.2" cy="4.8" rx="0.9" ry="3.6" transform="rotate(12 29 9)" class="cr-in"/>
-      <circle cx="28" cy="13" r="6.4"/><circle cx="34.2" cy="13.6" r="1" class="cr-nose"/>
-      <circle cx="30.2" cy="11.6" r="1.05" class="cr-eye open"/><path d="M28.9 12q1.3 1.1 2.6 0" class="cr-eye shut"/>
-      <ellipse cx="32.6" cy="16.4" rx="1.3" ry="1.5" class="cr-mouth"/><circle cx="26.4" cy="15" r="1.3" class="cr-cheek"/></g>
-  </g>
-  <text x="33" y="5" class="cr-z">z</text><text x="37" y="1" class="cr-z z2">z</text></svg>`;
+// The animal on the bar: a cat unless you pick the dog or the bird (tap it to switch; kept on this device).
+const CRITTERS = {
+  cat: `<g class="cr-body">
+    <ellipse class="cr-leg back" cx="10" cy="25" rx="3.2" ry="1.9"/><ellipse class="cr-leg front" cx="21.5" cy="25.4" rx="2.8" ry="1.8"/>
+    <path class="cr-tailc" d="M5.6 17.4C1.4 15.6.8 9 4.6 6.6"/>
+    <ellipse cx="14.6" cy="18.8" rx="10" ry="6.6"/><path class="cr-stripe" d="M11 12.8q1 3 0 6M15 12.4q1 3 0 6.2M19 12.9q.8 2.6 0 5.4"/>
+    <g class="cr-head"><path d="M22.8 9.8 23.4 2.8l4.4 4.6z"/><path d="M29.2 7.2 33.8 3l.3 6.6z"/><path class="cr-in" d="M24 8.6l.4-3.6 2.3 2.5z"/><path class="cr-in" d="M30.5 7.3l2.4-2.2.2 3.4z"/>
+      <circle cx="28.4" cy="12.8" r="6.2"/><path class="cr-nose" d="M32.8 13.4h1.9l-.95 1.1z"/>
+      <circle cx="30.4" cy="11.4" r="1" class="cr-eye open"/><path d="M29.2 11.9q1.2 1 2.4 0" class="cr-eye shut"/>
+      <ellipse cx="32.6" cy="16.3" rx="1.2" ry="1.4" class="cr-mouth"/><circle cx="26.6" cy="14.8" r="1.2" class="cr-cheek"/>
+      <path class="cr-whisk" d="M33.6 15.2l4-.7M33.6 16l4 .5"/></g></g>`,
+  dog: `<g class="cr-body">
+    <ellipse class="cr-leg back" cx="10" cy="25" rx="3.4" ry="2"/><ellipse class="cr-leg front" cx="21.5" cy="25.4" rx="3" ry="1.9"/>
+    <path class="cr-tailc" d="M5 15.6C2.6 13.4 2.6 10.4 4 8.8"/>
+    <ellipse cx="15" cy="18.6" rx="10.5" ry="6.8"/><ellipse class="cr-spot" cx="12" cy="16.2" rx="3.6" ry="2.5"/>
+    <g class="cr-head"><circle cx="27.8" cy="12.6" r="6.1"/><ellipse cx="33.2" cy="14.8" rx="3.3" ry="2.5"/>
+      <ellipse class="cr-ear" cx="24.6" cy="12" rx="2.3" ry="4.6" transform="rotate(16 24.6 12)"/><circle cx="36.1" cy="13.8" r="1.15" class="cr-nose"/>
+      <circle cx="29.6" cy="10.9" r="1" class="cr-eye open"/><path d="M28.4 11.4q1.2 1 2.4 0" class="cr-eye shut"/>
+      <ellipse cx="33.6" cy="17.4" rx="1.3" ry="1.5" class="cr-mouth"/><circle cx="27.4" cy="15.4" r="1.2" class="cr-cheek"/></g></g>`,
+  bird: `<g class="cr-body">
+    <ellipse class="cr-leg back cr-foot" cx="12.4" cy="26" rx="2.2" ry="1"/><ellipse class="cr-leg front cr-foot" cx="17.6" cy="26.2" rx="2.2" ry="1"/>
+    <path d="M6 16.2.8 13.2l1.4 5.6z"/>
+    <ellipse cx="14.2" cy="17.6" rx="9.6" ry="7.6"/><ellipse class="cr-belly" cx="17.2" cy="20.2" rx="5.2" ry="3.8"/>
+    <ellipse class="cr-wing" cx="12" cy="17.2" rx="5.2" ry="3.4" transform="rotate(-14 12 17.2)"/>
+    <g class="cr-head"><path d="M22.4 6.4q1-3 3.2-1.6-1.2.5-1.3 2z"/><circle cx="25" cy="11.2" r="5.6"/><path class="cr-beak" d="M30.2 10.6 34 11.9l-3.8 1.4z"/>
+      <circle cx="26.9" cy="10.2" r=".95" class="cr-eye open"/><path d="M25.8 10.7q1.1.9 2.2 0" class="cr-eye shut"/>
+      <ellipse cx="30.8" cy="12.3" rx="1" ry="1.2" class="cr-mouth"/><circle cx="25.4" cy="13.4" r="1.1" class="cr-cheek"/></g></g>`,
+};
+const CRITTER_NAMES = { cat: 'cat', dog: 'dog', bird: 'bird' };
+let critterKind = 'cat';
+try { critterKind = CRITTERS[localStorage.getItem('critter')] ? localStorage.getItem('critter') : 'cat'; } catch {}
+const critterSvg = () => `<svg viewBox="0 0 40 30" aria-hidden="true">${CRITTERS[critterKind]}<text x="33" y="5" class="cr-z">z</text><text x="37" y="1" class="cr-z z2">z</text></svg>`;
+function nextCritter() {
+  const kinds = Object.keys(CRITTERS);
+  critterKind = kinds[(kinds.indexOf(critterKind) + 1) % kinds.length];
+  try { localStorage.setItem('critter', critterKind); } catch {}
+  render();
+  toast(`Now a ${CRITTER_NAMES[critterKind]}. Tap it again to switch.`);
+}
 function critterMood(done) {
   const h = new Date().getHours();
   if (h >= 23 || h < 6 || done) return 'sleep';
@@ -5277,7 +5366,7 @@ function progressBarHtml(wk, w, cur) {
     <div class="pbar-top">${cur ? `<div class="pbar-seg" role="group" aria-label="Show progress for">${[['today', 'Today'], ['week', 'This week']].map(([k, l]) =>
       `<button data-act="bar-mode" data-m="${k}" aria-pressed="${barMode === k}">${l}</button>`).join('')}</div>` : ''}<span class="pbar-n">${label}</span></div>
     <div class="pbar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p)}" aria-label="${label}">
-      <i style="width:${p}%"></i><span class="critter" style="--at:${p}%" title="Your bunny is ${says}">${CRITTER}</span></div>
+      <i style="width:${p}%"></i><button type="button" class="critter" data-act="critter" data-kind="${critterKind}" style="--at:${p}%" title="Your ${CRITTER_NAMES[critterKind]} is ${says}. Tap to switch animal" aria-label="Your ${CRITTER_NAMES[critterKind]} is ${says}. Switch animal">${critterSvg()}</button></div>
   </div>`;
 }
 function planHtml() {
@@ -5287,11 +5376,13 @@ function planHtml() {
     <header class="top">${topBar({ left: '<button class="icon-btn" data-act="plan-week" data-d="-1" aria-label="Previous week">‹</button>',
       label: cur ? 'This week' : weekLabel(wk), title: weekRange(wk), titleAct: cur ? '' : 'data-act="plan-week" data-d="0"',
       right: '<button class="icon-btn" data-act="plan-week" data-d="1" aria-label="Next week">›</button>' + menuBtn })}
-      ${w ? progressBarHtml(wk, w, cur) : ''}
+    </header>
+    ${w ? `<div class="pbar-stick">${progressBarHtml(wk, w, cur)}</div>` : ''}
+    <div class="plan-top">
       ${cur ? inviteLine() : ''}
       <div class="plan-links"><a href="#/cal">Calendar</a>
         <span class="plan-show">Show:${PLAN_EXTRAS.map(([k, l]) => `<button class="mini-btn ${planExtras[k] ? 'on' : ''}" data-act="plan-extra" data-k="${k}" aria-pressed="${!!planExtras[k]}">${l}</button>`).join('')}</span></div>
-    </header>
+    </div>
     ${reviewBannerHtml()}
     ${signInHintHtml()}
     <div class="plan">
@@ -5299,6 +5390,9 @@ function planHtml() {
       <div class="plan-side">${whiteboardColHtml()}${focusCardHtml()}${puzzleCardHtml()}</div>
     </div>`;
 }
+
+function updateStick() { const b = $app.querySelector('.pbar-stick'); if (b) b.classList.toggle('stuck', b.getBoundingClientRect().top <= 1 && scrollY > 20); }
+addEventListener('scroll', updateStick, { passive: true });
 
 // Dates for one-off tasks: give one a day, or take its day away (back to the whiteboard).
 function setTaskDate(id, date) {
@@ -5335,10 +5429,9 @@ function wbRemove(key) {
   const [kind, id] = String(key).split(':');
   if (kind === 'task') {
     const c = state.commitments.find((x) => x.id === id);
-    if (!c || !confirm(`Delete “${c.name}”?`)) return;
+    if (!c) return; // no "are you sure": the message offers Undo
     removeCommitment(id); renumber();
   } else {
-    if (!confirm('Delete this note?')) return;
     state.notes = state.notes.filter((x) => x.id !== id);
   }
   if (wbPick === key) wbPick = null;
@@ -6306,10 +6399,25 @@ function bumpCount(key, dir) {
   save();
 }
 
+// Night mode: a dark palette. Auto: from 9pm to 7am. Kept on this device.
+let nightMode = 'auto';
+try { nightMode = ['on', 'off'].includes(localStorage.getItem('night')) ? localStorage.getItem('night') : 'auto'; } catch {}
+const isNight = () => nightMode === 'on' || (nightMode === 'auto' && (new Date().getHours() >= 21 || new Date().getHours() < 7));
+function applyNight() {
+  const on = isNight();
+  if (document.body.classList.contains('night') === on) return;
+  document.body.classList.toggle('night', on);
+  const m = document.querySelector('meta[name="theme-color"]'); if (m) m.content = on ? '#18202b' : '#dcefe9';
+  const b = nativeBridge(); if (b) b.postMessage({ type: 'theme', night: on });
+}
+setInterval(applyNight, 60e3);
+const nightRow = () => `<div class="menu-night"><span>Night mode</span><div class="pbar-seg" role="group" aria-label="Night mode">${[['auto', 'After 9pm'], ['on', 'Always'], ['off', 'Off']].map(([k, l]) =>
+  `<button data-act="night" data-v="${k}" aria-pressed="${nightMode === k}">${l}</button>`).join('')}</div></div>`;
 function openMenu() {
   openSheet(`
     <div class="sheet-head"><h3>Menu</h3></div>
     <div class="menu">
+      ${nightRow()}
       <a class="btn" href="#/account">${state.account ? `Account · ${escapeHtml(state.account.email)}` : signInLabel()}</a>
       <a class="btn" href="#/calendar">Calendars</a>
       <a class="btn" href="#/reminders">${nativeBridge() ? 'Notifications &amp; Google Calendar' : 'Google Calendar'}</a>
@@ -6329,9 +6437,107 @@ function openMenu() {
 let toastTimer;
 function toast(msg) {
   const t = document.getElementById('toast');
-  t.textContent = msg; t.hidden = false;
+  t.textContent = msg; t.hidden = false; t.classList.remove('has-undo'); undoSnap = null;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, 2500);
+}
+
+// ---------- Undo, a tap you can feel, and ribbons when a day is finished ----------
+// After a tick, a move or a removal, the message offers Undo for a few seconds: it puts everything back
+// as it was just before.
+let undoSnap = null;
+const snapState = () => JSON.stringify(state);
+function offerUndo(msg, before) {
+  const t = document.getElementById('toast');
+  t.textContent = '';
+  t.append(Object.assign(document.createElement('span'), { textContent: msg }), Object.assign(document.createElement('button'), { type: 'button', className: 'toast-undo', textContent: 'Undo' }));
+  t.querySelector('button').dataset.undo = '1';
+  t.hidden = false; t.classList.add('has-undo'); undoSnap = before;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; t.classList.remove('has-undo'); undoSnap = null; }, 4500);
+}
+function undoLast() {
+  if (!undoSnap) return;
+  const old = JSON.parse(undoSnap);
+  for (const k of Object.keys(state)) delete state[k];
+  Object.assign(state, old);
+  save(); render(); toast('Undone');
+}
+function buzz() { const b = nativeBridge(); if (b) b.postMessage({ type: 'haptic' }); else if (navigator.vibrate) navigator.vibrate(8); }
+const dayFull = (d) => { const el = d && $app.querySelector(`[data-wday="${d}"] .wday-h small`), m = el && /^(\d+)\/(\d+)$/.exec(el.textContent.trim()); return !!m && +m[2] > 0 && m[1] === m[2]; };
+// Runs a tick (or untick) on This week: Undo to take it back, and ribbons round the day if that finished it.
+function tickOnPlan(el, fn) {
+  const day = el.closest('[data-wday]') && el.closest('[data-wday]').dataset.wday, was = dayFull(day), before = snapState();
+  const on = !(el.closest('.done') || el.classList.contains('done'));
+  fn();
+  buzz();
+  offerUndo(on ? 'Ticked' : 'Unticked', before);
+  if (day && !was && dayFull(day)) celebrate(day);
+}
+function celebrate(d) {
+  const card = $app.querySelector(`[data-wday="${d}"]`);
+  if (!card) return;
+  card.classList.remove('cheer'); void card.offsetWidth; card.classList.add('cheer');
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = Object.assign(document.createElement('div'), { className: 'ribbons' }), colours = ['#f4a9bd', '#9fd8a6', '#f6c453', '#a9cdf2', '#c9c2f4', '#f3a07f'];
+  for (let i = 0; i < 30; i++) { // ribbons pop out from all four edges of the day's card
+    const side = i % 4, t = Math.random(), out = 16 + Math.random() * 26;
+    const [x, y, dx, dy] = side === 0 ? [t * 100, 0, (t - 0.5) * 40, -out] : side === 1 ? [100, t * 100, out, (t - 0.5) * 24] : side === 2 ? [t * 100, 100, (t - 0.5) * 40, out * 0.7] : [0, t * 100, -out, (t - 0.5) * 24];
+    const r = document.createElement('i');
+    r.style.cssText = `left:${x}%;top:${y}%;--dx:${dx.toFixed(1)}px;--dy:${dy.toFixed(1)}px;--r:${Math.round(Math.random() * 540 - 270)}deg;--c:${colours[i % 6]};animation-delay:${(Math.random() * 0.18).toFixed(2)}s`;
+    box.appendChild(r);
+  }
+  card.appendChild(box);
+  setTimeout(() => box.remove(), 1800);
+}
+
+// Swipe a task on a phone: right ticks it, left moves it to tomorrow (one-off tasks and notes; routines stay put).
+let swipe = null, swipedAt = 0;
+document.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch' || route.tab !== 'plan') return;
+  const li = e.target.closest('.wday .wlist > li');
+  if (li && !li.classList.contains('wempty') && !li.classList.contains('wsep') && !li.classList.contains('wx')) swipe = { li, sx: e.clientX, sy: e.clientY, dx: 0, on: false };
+}, true);
+document.addEventListener('pointermove', (e) => {
+  const sw = swipe;
+  if (!sw) return;
+  const dx = e.clientX - sw.sx, dy = e.clientY - sw.sy;
+  if (!sw.on) {
+    if (Math.abs(dy) > 9 && Math.abs(dy) > Math.abs(dx)) { swipe = null; return; } // scrolling, or dragging to another day
+    if (Math.abs(dx) < 5 || Math.abs(dx) < Math.abs(dy) * 1.3) return;
+    sw.on = true;
+    if (wDrag) { endWDrag(wDrag); wDrag = null; }
+    if (press) { clearTimeout(press.timer); press.moved = true; }
+    sw.li.classList.add('swiping');
+  }
+  const later = !!(sw.li.dataset.wdrag || sw.li.classList.contains('note'));
+  sw.dx = Math.max(later ? -110 : -24, Math.min(110, dx));
+  sw.li.style.setProperty('--sx', `${sw.dx}px`);
+  sw.li.dataset.swipe = sw.dx > 64 ? 'tick' : sw.dx < -64 ? 'later' : sw.dx > 0 ? 'tick-soon' : 'later-soon';
+}, true);
+for (const type of ['pointerup', 'pointercancel']) document.addEventListener(type, () => {
+  const sw = swipe;
+  swipe = null;
+  if (!sw || !sw.on) return;
+  swipedAt = Date.now();
+  sw.li.classList.remove('swiping'); sw.li.style.removeProperty('--sx'); delete sw.li.dataset.swipe;
+  if (type === 'pointercancel') return;
+  if (sw.dx > 64) { const b = sw.li.querySelector('[data-cell], .wbox[data-act]'); if (b) { swipedAt = 0; b.click(); } }
+  else if (sw.dx < -64) swipeLater(sw.li);
+}, true);
+document.addEventListener('click', (e) => { if (Date.now() - swipedAt < 450 && e.target.closest('.wday')) { e.preventDefault(); e.stopPropagation(); } }, true);
+function swipeLater(li) {
+  const day = li.closest('[data-wday]').dataset.wday, next = addDaysISO(day, 1), before = snapState();
+  if (li.dataset.wdrag) setTaskDate(li.dataset.wdrag.slice(5), next);
+  else {
+    const n = state.notes.find((x) => x.id === (li.querySelector('[data-act="note-done"]') || {}).dataset?.id);
+    if (!n) return;
+    const span = n.endDate ? Math.round((parseISO(n.endDate) - parseISO(n.date)) / 864e5) : 0;
+    n.date = n.date < day ? next : addDaysISO(n.date, 1); if (n.endDate) n.endDate = addDaysISO(n.date, span);
+    save(); render();
+  }
+  buzz();
+  offerUndo(`Moved to ${fmtShort(next)}`, before);
 }
 
 // ---------- Events ----------
@@ -6351,6 +6557,7 @@ for (const t of ['pointerup', 'pointercancel']) document.addEventListener(t, () 
 document.addEventListener('contextmenu', (e) => { if (e.target.closest('[data-cell]')) e.preventDefault(); });
 
 document.addEventListener('click', (e) => {
+  if (e.target.closest('[data-undo]')) { undoLast(); return; }
   const cell = e.target.closest('[data-cell]');
   if (cell) {
     const p = press; press = null;
@@ -6358,14 +6565,17 @@ document.addEventListener('click', (e) => {
     if (cell.dataset.five) { fiveJump = true; location.hash = '#/buddy'; return; } // written in Our Tree, which ticks it
     const { it, i } = cellRef(cell.dataset.cell);
     if (!it) return;
-    if (it.kind === 'task') {
-      it.ticks[i] = !it.ticks[i];
-      if (!it.ticks[i]) it.mins[i] = null;
-      save();
-    } else {
-      bumpCount(cell.dataset.cell, 1);
-    }
-    render();
+    const go = () => {
+      if (it.kind === 'task') {
+        it.ticks[i] = !it.ticks[i];
+        if (!it.ticks[i]) it.mins[i] = null;
+        save();
+      } else {
+        bumpCount(cell.dataset.cell, 1);
+      }
+      render();
+    };
+    if (cell.closest('[data-wday]')) tickOnPlan(cell, go); else go();
     return;
   }
   const jump = e.target.closest('[data-jump]');
@@ -6385,19 +6595,35 @@ document.addEventListener('click', (e) => {
   }
   const act = btn.dataset.act;
   const periodItem = () => state.weeks[btn.dataset.wk]?.items[btn.dataset.id];
+  if ((act === 'pdone' || act === 'note-done') && btn.closest('[data-wday]') && !btn.dataset.again) { // ticks on This week: Undo and ribbons
+    tickOnPlan(btn, () => { btn.dataset.again = '1'; btn.click(); });
+    return;
+  }
   switch (act) {
     case 'apps-refresh': refreshApps({ force: true }); break;
     case 'note-done': { const n = state.notes.find((x) => x.id === btn.dataset.id); if (n) { n.done = !n.done; save(); render(); } break; }
     case 'buddy-tick': { const me = buddyView && buddyView.members.find((m) => m.me); buddyAutoDate = null; buddyTick(!(me && me.days[todayISO()])); break; }
     case 'buddy-nudge': {
       const names = buddyView.members.filter((m) => !m.me && !m.days[todayISO()]).map((m) => m.name).join(' & ');
-      shareText(`${names}, our tree needs you today 🌱 Finish today’s tasks so it grows!`, `${location.origin}${location.pathname}#/buddy`); break;
+      btn.disabled = true;
+      sendNudge('nudge').then(({ sent, error }) => {
+        btn.disabled = false;
+        if (sent) toast(`Nudged ${names} 👀`);
+        else if (error) toast(error);
+        else shareText(`${names}, our tree needs you today 🌱 Finish today’s tasks so it grows!`, `${location.origin}${location.pathname}#/buddy`); // no app on their phone yet
+      });
+      break;
     }
+    case 'push-allow': if (nativeBridge()) nativeBridge().postMessage({ type: 'reminders-ask' }); break;
     case 'buddy-leave': leavePact(); break;
     case 'tree-tick': if (buddyView) treeTick(btn.dataset.id, !myTicks(buddyView).has(btn.dataset.id)); break;
     case 'tree-task-del': treeRemoveTask(btn.dataset.id); break;
     case 'five-go': goToFive(); break;
+    case 'isl-season': setIsland('season', btn.dataset.v); break;
+    case 'isl-pet': setIsland('pet', btn.dataset.v); break;
     case 'fd-tip-ok': try { localStorage.setItem('fdTipSeen', '1'); } catch {} render(); break;
+    case 'critter': nextCritter(); break;
+    case 'night': nightMode = btn.dataset.v; try { localStorage.setItem('night', nightMode); } catch {} applyNight(); btn.closest('.menu-night').outerHTML = nightRow(); break;
     case 'bar-mode': barMode = btn.dataset.m === 'week' ? 'week' : 'today'; try { localStorage.setItem('barMode', barMode); } catch {} render(); break;
     case 'five-day': openFiveDay(btn.dataset.day); break;
     case 'five-month': fiveMonth = btn.dataset.month; render(); break;
@@ -6426,7 +6652,7 @@ document.addEventListener('click', (e) => {
     case 'plan-week': { const d = +btn.dataset.d; planWk = d === 0 ? null : addDaysISO(planWk || currentWeekKey(), d * 7); if (planWk === currentWeekKey()) planWk = null; render(); break; }
     case 'plan-extra': planExtras[btn.dataset.k] = !planExtras[btn.dataset.k]; try { localStorage.setItem('planExtras', JSON.stringify(planExtras)); } catch {} render(); break;
     case 'wday-place': if (wbPick) placeOnDay(wbPick, btn.dataset.day); break;
-    case 'wb-remove': wbRemove(btn.dataset.key); break;
+    case 'wb-remove': { const before = snapState(); wbRemove(btn.dataset.key); offerUndo('Removed', before); break; }
     case 'acad-tick': acadTick(+btn.dataset.id, +btn.dataset.course); break;
     case 'acad-refresh': acad.dbMissing = false; acadLoad({ force: true }); break;
     case 'acad-disconnect': acadDisconnect(); break;

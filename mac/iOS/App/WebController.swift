@@ -17,6 +17,8 @@ final class WebController: NSObject, ObservableObject {
         return URL(string: "https://\(host)/")!
     }()
     let webView: WKWebView
+    @Published var night = false // the page's night mode, so the strip under the clock matches
+    private let tap = UIImpactFeedbackGenerator(style: .light)
     private weak var signInSheet: SFSafariViewController?
     private var pageToOpen: String? // asked for while the web app was still loading
     private lazy var appleSignIn = AppleSignIn { [weak self] in self?.webView.window }
@@ -69,6 +71,14 @@ final class WebController: NSObject, ObservableObject {
         webView.backgroundColor = .clear
         webView.load(URLRequest(url: Self.home))
         Reminders.shared.openPage = { [weak self] page in self?.go(page) } // tapping a notification
+        Push.shared.deliver = { [weak self] token, env in self?.sendPushToken(token, env) }
+    }
+
+    /// Hands this phone's push address to the page (nativePushToken in app.js saves it to your account).
+    private func sendPushToken(_ token: String, _ env: String) {
+        guard token.allSatisfy(\.isHexDigit), env.allSatisfy(\.isLetter) else { return }
+        let script = "window.__pushToken = { token: '\(token)', env: '\(env)' }; typeof nativePushToken === 'function' && nativePushToken('\(token)', '\(env)')"
+        if !webView.isLoading { webView.evaluateJavaScript(script) } // else didFinish sends it
     }
 
     func go(_ page: String) {
@@ -118,6 +128,10 @@ final class WebController: NSObject, ObservableObject {
             }
         case "reminders-test":
             Reminders.shared.test()
+        case "haptic": // a tick on This week
+            tap.impactOccurred()
+        case "theme":
+            night = body["night"] as? Bool ?? false
         case "signedin":
             signInSheet?.dismiss(animated: true)
         case "apple-signin":
@@ -160,6 +174,7 @@ extension WebController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let script = pageToOpen { pageToOpen = nil; webView.evaluateJavaScript(script) }
+        if let token = Push.shared.token { sendPushToken(token, Push.env) } // after every load, so a reload keeps it
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
