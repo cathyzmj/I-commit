@@ -655,6 +655,11 @@ button.chead.sel b { color: var(--accent); text-decoration: underline; text-unde
 /* Sign in with Google (and Apple) */
 .signin-card { text-align: center; padding: 26px 20px; }
 .signin-card h2 { margin: 0 0 6px; }
+.signin-card.welcome { max-width: 420px; margin: max(8vh, calc(env(safe-area-inset-top) + 24px)) auto 12px; }
+.signin-card.welcome img { border-radius: 18px; margin: 0 auto 10px; display: block; }
+.guest-btn { margin-top: 10px; }
+.guest-strip { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 6px 0 4px; padding: 6px 8px 6px 12px; border-radius: 14px; background: rgba(255, 215, 0, .18); border: 1px solid rgba(242, 169, 0, .5); font-size: 12.5px; }
+.guest-strip .mini-btn { flex: none; text-decoration: none; }
 .gbtn { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 14px; background: #fff; border: 1px solid #dadce0; color: #1f1f1f; font-weight: 600; }
 .glogo, .acct-g { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; font-weight: 800; font-size: 14px; color: #fff;
   background: conic-gradient(#ea4335 0 25%, #fbbc05 0 50%, #34a853 0 75%, #4285f4 0); }

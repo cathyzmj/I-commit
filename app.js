@@ -510,6 +510,13 @@ const $sheet = document.getElementById('sheet');
 function render() {
   if (!state) return; // still loading saved data
   puzMemo = null; // pieces earned are worked out again from the latest ticks
+  if (welcoming() && route.page !== 'sync') {
+    $app.dataset.tab = 'welcome'; $app.dataset.page = '';
+    $app.innerHTML = welcomeHtml();
+    document.body.classList.remove('gardening'); document.body.dataset.area = '';
+    applyNight();
+    return;
+  }
   let html;
   if (route.page === 'sync') html = syncPageHtml();
   else if (route.page === 'account') html = accountPageHtml();
@@ -666,8 +673,85 @@ function statsHtml(s, { showPace }) {
     ${showPace && s.pace > 0 ? `<div class="pace">Pace for end of today: ${fmtH(s.pace)} · ${s.actual >= s.pace - 1e-9 ? 'on track' : fmtH(s.pace - s.actual) + ' behind'}</div>` : ''}`;
 }
 
+// ---------- Guest ----------
+// Without signing in you can try the app, but nothing is kept: the next time the app is opened it starts
+// fresh. Signing in during that visit keeps what you made. Only someone who chose "Continue as guest" on a
+// device with nothing on it is a guest; data that was already on a device is never cleared.
+const GUEST_LOCK = 'icommit-guest'; // held by every open guest page, so a second tab joins the visit
+const GUEST_KEYS = ['guest', 'puzzles3', 'focusTimer', 'focusLog', 'fiveRoutine', 'acadCache', 'calWho', 'foldedProjCal', 'signinHint'];
+const flagged = (store, k) => { try { return window[store].getItem(k) === '1'; } catch { return false; } };
+const isGuest = () => flagged('localStorage', 'guest') && !state.account && !state.sync.enabled;
+const hasOwnData = (s) => !!(s.commitments.some((c) => !isFiveName(c.name)) || s.notes.length || s.trees.length || s.tests.length || s.calendars.feeds.length || s.buddy
+  || Object.values(s.weeks).some((w) => Object.values(w.items).some(hasData)));
+// Nothing here yet and nobody chosen: ask whether to sign in or look around.
+const welcoming = () => !state.account && !state.sync.enabled && !flagged('localStorage', 'guest') && !hasOwnData(state);
+function holdGuest() { try { navigator.locks.request(GUEST_LOCK, { mode: 'shared' }, () => new Promise(() => {})).catch(() => {}); } catch {} }
+function startGuest() {
+  try {
+    localStorage.setItem('guestKeep', JSON.stringify(GUEST_KEYS.filter((k) => k !== 'fiveRoutine' && localStorage.getItem(k) !== null))); // here before the visit
+    localStorage.setItem('guest', '1'); sessionStorage.setItem('guestVisit', '1');
+  } catch {}
+  stopGoogleWait(); appleWait = null;
+  holdGuest();
+  location.hash = '#/plan';
+  render();
+}
+function endGuest() { try { localStorage.removeItem('guest'); localStorage.removeItem('guestKeep'); sessionStorage.removeItem('guestVisit'); } catch {} }
+// Is what's stored left over from a guest visit that has ended (the app or the tab was closed)?
+async function guestVisitOver(saved) {
+  if (!flagged('localStorage', 'guest') || flagged('sessionStorage', 'guestVisit')) return false;
+  if (saved && (saved.account || (saved.sync && saved.sync.enabled))) { endGuest(); return false; }
+  try {
+    const { held } = await navigator.locks.query();
+    if (held.some((l) => l.name === GUEST_LOCK)) { sessionStorage.setItem('guestVisit', '1'); return false; }
+  } catch {}
+  return true;
+}
+// Clears a finished guest visit and starts again (the opening animation is still on its first frame).
+async function clearGuestVisit() {
+  state = defaultState();
+  await writeState();
+  try {
+    const keep = new Set(JSON.parse(localStorage.getItem('guestKeep') || '[]'));
+    for (const k of [...GUEST_KEYS, 'guestKeep']) if (!keep.has(k)) localStorage.removeItem(k);
+    sessionStorage.removeItem('splashSeen');
+  } catch {}
+  location.reload();
+}
+// A guest who signs in to an account that already has data keeps both: the visit's work is added to it.
+function addGuestWork(g) {
+  const have = new Set(state.commitments.map((c) => c.id)), five = state.commitments.find((c) => isFiveName(c.name)), as = new Map();
+  for (const c of g.commitments) {
+    if (five && isFiveName(c.name)) as.set(c.id, five.id);
+    else if (!have.has(c.id)) state.commitments.push({ ...c, order: nextOrder() });
+  }
+  for (const [wk, w] of Object.entries(g.weeks)) {
+    for (const [id, it] of Object.entries(w.items)) {
+      if (as.has(id) && !hasData(it)) continue;
+      const to = as.get(id) || id, week = state.weeks[wk] || (state.weeks[wk] = { start: wk, items: {} }), there = week.items[to];
+      if (!there) week.items[to] = it;
+      else if (to !== id) there.ticks = there.ticks.map((t, i) => t || it.ticks[i]);
+    }
+  }
+  for (const k of ['notes', 'trees', 'tests']) { const ids = new Set(state[k].map((x) => x.id)); state[k].push(...g[k].filter((x) => !ids.has(x.id))); }
+  const urls = new Set(state.calendars.feeds.map((f) => f.url));
+  state.calendars.feeds.push(...g.calendars.feeds.filter((f) => !urls.has(f.url)));
+}
+function welcomeHtml() {
+  return `<section class="card signin-card welcome" data-section="Welcome">
+      <img src="icons/icon-192.png" alt="" width="72" height="72">
+      <h2>Welcome to I Commit!</h2>
+      <p class="small muted">Sign in to keep your routines, ticks and Our Tree, the same on your iPhone, Mac and any browser.</p>
+      ${signInButtonsHtml()}
+      <button class="btn full guest-btn" data-act="guest-start">Continue as guest</button>
+      <p class="help">As a guest you can try it out, but nothing is kept: it starts fresh the next time you open the app. Sign in before you close it to keep what you made.</p>
+    </section>${LEGAL_LINKS}`;
+}
+// A guest's reminder stays at the top of This week with the progress bar.
+const guestStripHtml = () => (isGuest() ? '<div class="guest-strip"><span><b>Guest</b> · nothing is kept after you close the app</span><a class="mini-btn" href="#/account">Sign in to keep it</a></div>' : '');
 // On a device that isn't synced (e.g. the website in a new browser), offer to sign in.
 function signInHintHtml() {
+  if (isGuest()) return ''; // they have the strip
   let off = false;
   try { off = localStorage.getItem('signinHint') === 'off'; } catch {}
   if (state.account || off) return '';
@@ -3329,9 +3413,9 @@ async function joinSync(form) {
   return joinWithKey(key);
 }
 // Replaces this device's data with the synced data behind `key` (from the sync form or a passkey sign-in).
-async function joinWithKey(key, { done = 'Synced with your other device' } = {}) {
+async function joinWithKey(key, { done = 'Synced with your other device', ask = true } = {}) {
   const hasProgress = Object.values(state.weeks).some((w) => Object.values(w.items).some(hasData)) || state.notes.length || state.tests.length || state.trees.length;
-  if (hasProgress && !confirm('Replace everything on this device with your synced data?')) return;
+  if (ask && hasProgress && !confirm('Replace everything on this device with your synced data?')) return;
   const before = JSON.parse(JSON.stringify(state));
   state.commitments = [];
   state.weeks = {};
@@ -3440,7 +3524,7 @@ async function loadLoginConfig() {
   if (loginCfg && !loginCfg.error) return loginCfg;
   try { const r = await fetch('/api/login/config', { cache: 'no-store' }); loginCfg = await r.json(); if (!r.ok) loginCfg = { error: loginCfg.error || 'Sign-in is unavailable.' }; }
   catch { loginCfg = null; }
-  if (route.page === 'account') render();
+  if (route.page === 'account' || (state && welcoming())) render();
   return loginCfg;
 }
 function startGoogleSignIn() {
@@ -3519,7 +3603,7 @@ async function pollGoogle() {
   } catch { /* offline for a moment: try again */ } finally { w.busy = false; }
 }
 async function finishSignIn(r) {
-  const account = { email: r.email, name: r.name || '', provider: r.provider };
+  const account = { email: r.email, name: r.name || '', provider: r.provider }, guest = isGuest();
   await sbSignIn(r.idToken, { provider: r.provider, nonce: r.nonce });
   if (state.sync.enabled && r.syncKey === state.sync.key) {
     state.account = account; save(); render(); toast(`Signed in as ${r.email}`);
@@ -3528,9 +3612,11 @@ async function finishSignIn(r) {
     await startSync(r.syncKey); // a new account: this device's data becomes the account's
     toast(`Signed in as ${r.email}. Your data is saved to your account.`);
   } else {
-    await joinWithKey(r.syncKey, { done: `Signed in as ${r.email}. Your data is here.` });
-    if (state.sync.key === r.syncKey) { state.account = account; save(); render(); }
+    const mine = guest && hasOwnData(state) ? JSON.parse(JSON.stringify(state)) : null;
+    await joinWithKey(r.syncKey, { done: `Signed in as ${r.email}. Your data is here.`, ask: !guest });
+    if (state.sync.key === r.syncKey) { state.account = account; if (mine) addGuestWork(mine); save(); render(); }
   }
+  if (state.account) endGuest();
   refreshBuddy();
   loadOutboundStatus();
 }
@@ -3547,9 +3633,11 @@ function clearAccountHere() {
   feedInfo = null; outboundAsked = false; lastFeedSig = '';
   state = defaultState();
   recordHashes = null;
+  endGuest();
   save();
   location.hash = '#/plan';
   render();
+  loadLoginConfig(); // for the welcome's sign-in buttons
 }
 // Delete account: the Work Buddy database first (supabase/delete-account.sql), while this device
 // is still signed in to it, then everything on the server (DELETE /api/account), then this device.
@@ -3579,6 +3667,15 @@ async function deleteAccount() {
   finally { deleting = false; render(); }
 }
 const LEGAL_LINKS = '<p class="help center"><a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a> · <a href="terms.html" target="_blank" rel="noopener">Terms of Service</a></p>';
+function signInButtonsHtml() {
+  const cfg = loginCfg;
+  if (loginWait) return `<p class="pad"><b>Finish signing in in the Google window…</b><br><span class="small muted">This page continues by itself once you've picked your account.</span></p>
+        <button class="btn full" data-act="google-cancel">Cancel</button>`;
+  if (appleWait) return '<p class="pad"><b>Signing in with Apple…</b></p>';
+  return `${appleReady() ? '<button class="btn abtn full" data-act="apple-signin"><span class="alogo" aria-hidden="true"></span>Continue with Apple</button>' : ''}
+        <button class="btn gbtn full" data-act="google-signin" ${cfg && cfg.error ? 'disabled' : ''}><span class="glogo">G</span>Continue with Google</button>
+        ${cfg && cfg.error ? `<p class="small err pad">${escapeHtml(cfg.error)}</p>` : ''}`;
+}
 function accountPageHtml() {
   const back = '<button class="icon-btn" data-act="back" aria-label="Back">‹</button>';
   const head = `<header class="top">${topBar({ left: back, label: 'Sign-in', title: 'Account' })}</header>`;
@@ -3595,18 +3692,12 @@ function accountPageHtml() {
         <div class="btn-row"><button class="btn warn" data-act="delete-account" ${deleting ? 'disabled' : ''}>${deleting ? 'Deleting…' : 'Delete account'}</button></div>
       </section>${LEGAL_LINKS}`;
   }
-  const cfg = loginCfg;
   return head + `
     <section class="card signin-card" data-section="Sign in">
       <h2>Sign in to I Commit!</h2>
       <p class="small muted">Keep your routines, notes and Our Tree in your account, the same on your iPhone, Mac and any browser.</p>
-      ${loginWait ? `<p class="pad"><b>Finish signing in in the Google window…</b><br><span class="small muted">This page continues by itself once you've picked your account.</span></p>
-        <button class="btn full" data-act="google-cancel">Cancel</button>`
-        : appleWait ? '<p class="pad"><b>Signing in with Apple…</b></p>'
-        : `${appleReady() ? '<button class="btn abtn full" data-act="apple-signin"><span class="alogo" aria-hidden="true"></span>Continue with Apple</button>' : ''}
-        <button class="btn gbtn full" data-act="google-signin" ${cfg && !cfg.error ? '' : 'disabled'}><span class="glogo">G</span>Continue with Google</button>
-        ${cfg && cfg.error ? `<p class="small err pad">${escapeHtml(cfg.error)}</p>` : ''}`}
-      ${state.sync.enabled ? '<p class="help">This device\'s data will be kept and saved to your account.</p>' : ''}
+      ${signInButtonsHtml()}
+      ${isGuest() ? '<p class="help">What you made as a guest is kept when you sign in.</p>' : state.sync.enabled ? '<p class="help">This device\'s data will be kept and saved to your account.</p>' : ''}
     </section>${LEGAL_LINKS}`;
 }
 
@@ -5555,7 +5646,7 @@ function planHtml() {
       label: cur ? 'This week' : weekLabel(wk), title: weekRange(wk), titleAct: cur ? '' : 'data-act="plan-week" data-d="0"',
       right: '<button class="icon-btn" data-act="plan-week" data-d="1" aria-label="Next week">›</button>' + menuBtn })}
     </header>
-    ${w ? `<div class="pbar-stick">${progressBarHtml(wk, w, cur)}</div>` : ''}
+    ${w || isGuest() ? `<div class="pbar-stick">${guestStripHtml()}${w ? progressBarHtml(wk, w, cur) : ''}</div>` : ''}
     <div class="plan-top">
       ${cur ? inviteLine() : ''}
       <div class="plan-links"><a href="#/cal">Calendar</a>
@@ -6885,6 +6976,7 @@ document.addEventListener('click', (e) => {
     case 'device-test': if (nativeBridge()) { nativeBridge().postMessage({ type: 'reminders-test' }); toast('A test arrives in a few seconds'); } break;
     case 'feed-make': case 'feed-copy': case 'feed-reset': case 'feed-stop': feedAction(act); break;
     case 'sign-out': signOut(); break;
+    case 'guest-start': startGuest(); break;
     case 'signin-hide': try { localStorage.setItem('signinHint', 'off'); } catch {} render(); break;
     case 'buddy-refresh': buddyError = null; render(); refreshBuddy(); break;
     case 'apps-more': {
@@ -7210,6 +7302,7 @@ let reloadingForUpdate = false;
   let loaded, wasV1 = false;
   try {
     loaded = await loadState();
+    if (await guestVisitOver(loaded)) { await clearGuestVisit(); return; }
     if (loaded) { wasV1 = (loaded.version || 1) < 2; loaded = migrate(loaded); }
   } catch (e) {
     // Don't overwrite whatever is stored if we couldn't read it.
@@ -7228,6 +7321,7 @@ let reloadingForUpdate = false;
     save();
   }
   if (state.sync.enabled) resetRecordHashes();
+  if (isGuest()) holdGuest();
   render();
   syncThenCalendars().finally(ensureFiveRoutine);
   setInterval(() => { if (document.visibilityState === 'visible') { syncNow(); petSync(); } }, SYNC_POLL_MS);
