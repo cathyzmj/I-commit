@@ -5429,7 +5429,7 @@ function petSheetHtml() {
   return `<div class="sheet-head pet-sheet"><h3>Your pet</h3><p class="muted">It sits on your progress bar. The pictures stay on this device.</p></div>
     <div class="pet-grid">${petPack.pets.map((p) => `<button class="pet-opt" data-act="pet-pick" data-id="${p.id}" aria-pressed="${petNow().id === p.id}"><img class="pet" alt="" data-pet="${p.id}" src="${p.frames.sit[0]}"><span>${escapeHtml(p.name)}</span></button>`).join('')}</div>
     <button class="btn primary full" data-act="close">Done</button>
-    <div class="pet-more"><label class="mini-btn">Load another pet file…${pick}</label><button class="mini-btn" data-act="pet-remove">Remove pictures</button></div>
+    <div class="pet-more"><button class="mini-btn" data-act="pet-remove">Remove pictures</button></div>
     ${petPack.credit ? `<p class="help">${escapeHtml(petPack.credit)}</p>` : ''}`;
 }
 function openPetSheet() { openSheet(petSheetHtml()); }

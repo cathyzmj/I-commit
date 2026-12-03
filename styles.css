@@ -1455,13 +1455,13 @@ body[data-area="apps"]::before { background: radial-gradient(130vmax 70vmax at 5
 .pbar-seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: rgba(255, 255, 255, 0.55); }
 .pbar-seg button { border: 0; background: transparent; border-radius: 999px; padding: 5px 12px; min-height: 30px; font-size: 13px; font-weight: 650; color: var(--muted); }
 .pbar-seg button[aria-pressed="true"] { background: #fff; color: var(--ink); box-shadow: 0 1px 4px rgba(31, 52, 80, 0.1); }
-.pbar-track { position: relative; height: 10px; margin-top: 52px; border-radius: 999px; background: rgba(255, 255, 255, 0.62); box-shadow: inset 0 1px 2px rgba(31, 52, 80, 0.08); }
+.pbar-track { position: relative; height: 10px; margin-top: 36px; border-radius: 999px; background: rgba(255, 255, 255, 0.62); box-shadow: inset 0 1px 2px rgba(31, 52, 80, 0.08); }
 .pbar-track > i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #c9ebc6, #9fd8a6); } /* moved by paintPets */
 /* the pet's frames are squares with the animal standing in the middle; --px is 84 on a laptop, like a desk pet */
-.critter { --px: 64px; position: absolute; bottom: calc(100% - 3px); left: clamp(-6px, calc(var(--at) - var(--px) / 2), calc(100% - var(--px) + 6px)); width: var(--px); height: calc(var(--px) * .6); padding: 0; border: 0; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-@media (min-width: 900px) { .critter { --px: 84px; } }
+.critter { --px: 46px; position: absolute; bottom: calc(100% - 3px); left: clamp(-6px, calc(var(--at) - var(--px) / 2), calc(100% - var(--px) + 6px)); width: var(--px); height: calc(var(--px) * .6); padding: 0; border: 0; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+@media (min-width: 900px) { .critter { --px: 54px; } }
 .critter img.pet { position: absolute; left: 0; bottom: 0; width: var(--px); height: var(--px); pointer-events: none; }
-.critter img.pet-sign { position: absolute; bottom: calc(var(--px) * .76); left: calc(var(--px) * var(--x) - 8px); width: auto; height: calc(var(--px) * .18); pointer-events: none; }
+.critter img.pet-sign { position: absolute; bottom: calc(var(--px) * .76); left: calc(var(--px) * var(--x)); transform: translateX(-50%); width: auto; height: calc(var(--px) * .22); pointer-events: none; }
 .critter img.pet-sign[hidden] { display: none; }
 .critter img.pet[data-rest="sleep"] + img.pet-sign { bottom: calc(var(--px) * .64); } /* curled up is lower */
 body.locked .pbar-stick { z-index: 1; } /* the stuck bar stays under an open sheet */

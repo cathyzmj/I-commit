@@ -21,7 +21,7 @@ final class DeskPet: NSObject {
     private let view = PetView(frame: NSRect(origin: .zero, size: DeskPet.size))
     private var timers: [Timer] = []
     private let pictures = PetPictures()
-    private var offered = false // handed the saved pet file to the page
+    private var offered = "" // the stamp of the saved pet file last handed to the page
     private var fetching = false
     private let born = Date()
 
@@ -158,11 +158,12 @@ final class DeskPet: NSObject {
         guard now.ready else { return }
         if now.pack == "removed" { // you removed the pictures in the app
             if hasPets { pictures.forget(); showIfReady() }
-        } else if now.pack.isEmpty { // a fresh page (e.g. after signing out): give it the file kept on this Mac
-            guard !offered, let text = pictures.text else { return }
-            offered = true
+        } else if let saved = pictures.pack?.stamp, now.pack.isEmpty || (Int(now.pack) ?? 0) < (Int(saved) ?? 0) {
+            // a fresh page (e.g. after signing out), or one with an older file: give it the file kept on this Mac
+            guard offered != saved, let text = pictures.text else { return }
+            offered = saved
             web?.webView.callAsyncJavaScript("return await petImport(text)", arguments: ["text": text], in: nil, in: .page, completionHandler: nil)
-        } else if now.pack != pictures.pack?.stamp && !fetching { // a pet file was loaded in the app
+        } else if !now.pack.isEmpty && now.pack != pictures.pack?.stamp && !fetching { // a newer pet file was loaded in the app
             fetching = true
             web?.webView.evaluateJavaScript("petPackText()") { result, _ in
                 MainActor.assumeIsolated {
