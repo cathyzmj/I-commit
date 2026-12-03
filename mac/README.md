@@ -7,6 +7,10 @@ A native Mac app around the web app plus a desktop widget.
 - **Widget** (`Widget/`): small / medium / large desktop widget with today's progress and what's left.
   Clicking it opens the app on Today. The app hands the widget its data through a shared app-group
   file whenever your data changes (no network, no key).
+- **Desktop pet** (`App/DeskPet.swift`): your pixel pet in a see-through window that floats over other apps.
+  Drag it, double-click it to open the app, right-click for a menu; Pet menu (⇧⌘P) turns it off. A note shows
+  while Apple Music or Spotify plays (not music in a browser). It draws with the web app's `pets.js`. While
+  it's on, closing the window leaves the app running.
 - **Shared** (`Shared/`): the widget summary model, used by both.
 
 ## Build
@@ -14,8 +18,8 @@ A native Mac app around the web app plus a desktop widget.
 2. Copy `Local.example.xcconfig` to `Local.xcconfig` and fill in your team ID, bundle ID prefix and web app host.
 3. `cd mac && xcodegen` (install with `brew install xcodegen`), then open `Commitments.xcodeproj`.
 4. Product → Run, or build from the terminal:
-   `xcodebuild -scheme Commitments -configuration Release -derivedDataPath build -allowProvisioningUpdates build`
-   and copy `build/Build/Products/Release/Commitments.app` to /Applications.
+   `xcodebuild -project Commitments.xcodeproj -target Commitments -configuration Release -allowProvisioningUpdates SYMROOT="$PWD/build" build`
+   and copy `build/Release/Commitments.app` to /Applications.
 
 With a free Personal Team the signature lasts about a year; rebuild when it expires.
 Sign in with Apple (`Auth/AppleSignIn.swift`, entitlement `com.apple.developer.applesignin`) needs a paid
