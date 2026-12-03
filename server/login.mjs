@@ -49,22 +49,28 @@ const b64urlBytes = (s) => Uint8Array.from(atob(String(s).replace(/-/g, '+').rep
 const b64urlJSON = (s) => JSON.parse(new TextDecoder().decode(b64urlBytes(s)));
 export const APPLE_KEYS_URL = 'https://appleid.apple.com/auth/keys';
 
-// Checks an identity token from Sign in with Apple; { sub, email, name: '' } or null.
+// Checks an identity token from Sign in with Apple: { sub, email, name: '' }, or { fail } saying
+// which check it failed (shown in the app, so a setup mistake such as a mistyped APPLE_CLIENT_IDS is
+// easy to spot).
 async function appleClaims(token, { clientIds, nonce, fetchImpl }) {
   const parts = String(token || '').split('.');
-  if (parts.length !== 3) return null;
+  if (parts.length !== 3) return { fail: 'no token from Apple' };
   let head, c;
-  try { head = b64urlJSON(parts[0]); c = b64urlJSON(parts[1]); } catch { return null; }
-  if (head.alg !== 'RS256' || !head.kid) return null;
+  try { head = b64urlJSON(parts[0]); c = b64urlJSON(parts[1]); } catch { return { fail: 'unreadable token' }; }
+  if (head.alg !== 'RS256' || !head.kid) return { fail: 'unexpected token format' };
   const keys = await fetchImpl(APPLE_KEYS_URL).then((r) => r.json()).catch(() => null);
-  const jwk = keys && Array.isArray(keys.keys) && keys.keys.find((k) => k.kid === head.kid);
-  if (!jwk) return null;
+  if (!keys || !Array.isArray(keys.keys)) return { fail: 'couldn’t fetch Apple’s keys' };
+  const jwk = keys.keys.find((k) => k.kid === head.kid);
+  if (!jwk) return { fail: 'signed with a key Apple doesn’t list' };
   const key = await crypto.subtle.importKey('jwk', { kty: jwk.kty, n: jwk.n, e: jwk.e, alg: 'RS256', ext: true },
     { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
   const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(parts[2]), enc.encode(`${parts[0]}.${parts[1]}`));
-  if (!ok || c.iss !== 'https://appleid.apple.com' || !clientIds.includes(c.aud) || !c.sub) return null;
-  if (!c.exp || c.exp * 1000 < Date.now() - 60e3) return null;
-  if (!nonce || c.nonce !== await hex(nonce)) return null; // the app asked Apple with the SHA-256 of its nonce
+  if (!ok) return { fail: 'bad signature' };
+  if (c.iss !== 'https://appleid.apple.com') return { fail: 'not issued by Apple' };
+  if (!clientIds.includes(c.aud)) return { fail: `the token is for ${c.aud}, but the server's APPLE_CLIENT_IDS is ${clientIds.join(', ')}` };
+  if (!c.sub) return { fail: 'no Apple user ID' };
+  if (!c.exp || c.exp * 1000 < Date.now() - 60e3) return { fail: 'expired; check the phone’s clock' };
+  if (!nonce || c.nonce !== await hex(nonce)) return { fail: 'nonce doesn’t match' }; // the app asked Apple with the SHA-256 of its nonce
   return { sub: `apple:${c.sub}`, email: c.email ? String(c.email).toLowerCase() : '', name: '' };
 }
 
@@ -98,7 +104,7 @@ async function apple(req, { store, syncStore, env, fetchImpl }) {
   let body;
   try { body = await req.json(); } catch { return json(400, { error: 'Expected JSON.' }); }
   const who = await appleClaims(body.identityToken, { clientIds, nonce: String(body.nonce || ''), fetchImpl });
-  if (!who) return json(401, { error: 'Apple’s sign-in couldn’t be checked. Try again.' });
+  if (who.fail) return json(401, { error: `Apple’s sign-in couldn’t be checked (${who.fail}). Try again.` });
   if (!who.email && !(await store.getWithMetadata(`user:${who.sub}`))) return json(400, { error: 'Apple didn’t share an email address. Try again.' });
   who.name = String(body.name || '').trim().slice(0, 80);
   return json(200, { ...await accountFor(req, { store, syncStore }, who), idToken: body.identityToken, provider: 'apple' });

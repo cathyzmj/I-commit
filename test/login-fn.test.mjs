@@ -112,7 +112,10 @@ const kai = await apple({ identityToken: await appleToken({ sub: '002.kai', emai
 assert.deepEqual([kai.body.syncKey, kai.body.fresh], [MINE, false]);
 
 // refused: wrong nonce, no nonce, another app, expired, wrong issuer, unknown key, forged signature, no email the first time
-const bad = async (claims, opts, body = {}) => (await apple({ identityToken: await appleToken({ sub: '003.x', email: 'x@icloud.com', nonce: await hexOf(NONCE), ...claims }, opts), nonce: NONCE, ...body })).status;
+const badRes = async (claims, opts, body = {}) => apple({ identityToken: await appleToken({ sub: '003.x', email: 'x@icloud.com', nonce: await hexOf(NONCE), ...claims }, opts), nonce: NONCE, ...body });
+const bad = async (...a) => (await badRes(...a)).status;
+assert.match((await badRes({ aud: 'com.typo.app' })).body.error, /the token is for com\.typo\.app, but the server's APPLE_CLIENT_IDS is /, 'says which check failed');
+assert.match((await badRes({}, {}, { nonce: 'm'.repeat(43) })).body.error, /nonce doesn’t match/);
 assert.equal(await bad({}, {}, { nonce: 'm'.repeat(43) }), 401, 'nonce must match');
 assert.equal(await bad({ nonce: undefined }), 401, 'nonce is required');
 assert.equal(await bad({ aud: 'someone.else' }), 401, 'another app\'s token');
