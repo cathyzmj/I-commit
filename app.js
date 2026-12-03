@@ -522,6 +522,7 @@ function render() {
     applyNight();
     return;
   }
+  if (puzShown()) puzSettle();
   let html;
   if (route.page === 'sync') html = syncPageHtml();
   else if (route.page === 'account') html = accountPageHtml();
@@ -4244,7 +4245,7 @@ async function loadProjects() {
     projects = [];
   }
   scheduleOutbound();
-  if (['gallery', 'cal', 'today'].includes(route.tab) && !formOpen() && !sheetCtx && !typing()) render();
+  if ((['gallery', 'cal', 'today'].includes(route.tab) || (!puz.got && puzShown())) && !formOpen() && !sheetCtx && !typing()) render();
 }
 const projById = (id) => (projects || []).find((p) => p.id === id);
 // Any '#rrggbb' colour works too: darker for text, paler for fills, and white or dark text on top.
@@ -6310,7 +6311,8 @@ function weekFocusMin(w) { return w ? Object.values(w.items).reduce((n, it) => n
 // One 10 × 5 jigsaw (50 pieces) at a time. Pieces come from what you finish, and pile up in a pool:
 //   a routine ticked on a day = 10, a one-off task (or appointment) done = 5,
 //   a project marked complete = 30, or 10 per week of its length when that is more.
-// Pieces earned are worked out from your ticks (nothing to store, counted from the day you started).
+// Pieces earned are read from your ticks, counted from the day you started. Whatever has earned pieces is
+// remembered (puz.got) and stays earned, so the jigsaw can never end up owing pieces.
 // Each finished jigsaw goes to the Archive and the next picture comes from the active series: a list of things
 // you asked for (e.g. "top 10 highest mountains"), each with a photo found on Wikimedia Commons. While you
 // solve it the picture's name and source stay hidden; they show once it is in the archive.
@@ -6373,7 +6375,7 @@ function puzItem(s) { // "Paris|France=Paris" → { n: 'Paris, France', t: 'Pari
 
 // ---- saved state: this device, and one private row in Supabase when signed in
 function puzFresh() { return { v: 3, rev: 0, start: todayISO(), seen: 0, active: 'landscapes', series: [{ id: 'landscapes', title: 'Random landscapes', items: null, next: 0 }], cur: null, archive: [] }; }
-let puz = null, puzCloudOff = false, puzLoaded = false, puzTimer = null, puzMemo = null, puzBusy = false;
+let puz = null, puzCloudOff = false, puzLoaded = false, puzCloudDone = false, puzTimer = null, puzMemo = null, puzBusy = false;
 try { puz = JSON.parse(localStorage.getItem('puzzles3') || 'null'); } catch {}
 if (!puz || puz.v !== 3 || !Array.isArray(puz.series) || !Array.isArray(puz.archive)) puz = puzFresh();
 try { localStorage.removeItem('puzzles'); } catch {} // the old weekly jigsaws
@@ -6382,18 +6384,24 @@ const puzDb = {
   async save() { const { error } = await sb.from('puzzle_state').upsert({ user_id: sbUser.id, state: puz, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }); if (error) throw error; },
 };
 const puzCloudErr = (e) => { if (/does not exist|schema cache/i.test((e && e.message) || '')) puzCloudOff = true; };
+const puzStore = () => { try { localStorage.setItem('puzzles3', JSON.stringify(puz)); } catch {} };
 function puzSave() {
   puz.rev = (puz.rev || 0) + 1;
-  try { localStorage.setItem('puzzles3', JSON.stringify(puz)); } catch {}
+  puzStore();
   if (sbUser && sb && !puzCloudOff) { clearTimeout(puzTimer); puzTimer = setTimeout(() => puzDb.save().catch(puzCloudErr), 800); }
 }
 async function puzLoadCloud() {
   if (puzLoaded || !sbUser || !sb || puzCloudOff) return;
   puzLoaded = true;
   try {
-    const cloud = await puzDb.load();
-    if (cloud && cloud.v === 3 && (cloud.rev || 0) > (puz.rev || 0)) { puz = cloud; try { localStorage.setItem('puzzles3', JSON.stringify(puz)); } catch {} if (['plan', 'puzzle'].includes(route.tab) && !typing() && !pzDrag) render(); }
-    else if (!cloud || (cloud.rev || 0) < (puz.rev || 0)) await puzDb.save();
+    const cloud = await puzDb.load(), mine = puz;
+    if (cloud && cloud.v === 3 && (cloud.rev || 0) > (puz.rev || 0)) { puz = cloud; puzKeep(mine.got); puzStore(); } // neither copy's pieces are lost
+    else {
+      if (cloud && puzKeep(cloud.got)) puzStore();
+      if (!cloud || (cloud.rev || 0) < (puz.rev || 0)) await puzDb.save();
+    }
+    puzCloudDone = true;
+    if (puzShown() && !formOpen() && !sheetCtx && !typing() && !pzDrag) render();
   } catch (e) { puzLoaded = false; puzCloudErr(e); }
 }
 
@@ -6405,38 +6413,63 @@ function onceDoneP(id, it) { // an appointment: ticked, or (if it came from a sy
   const now = new Date(), t = it.endTime || it.time, hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
   return it.date < todayISO() || (it.date === todayISO() && (!t || t <= hm));
 }
-function puzEarned() {
-  const start = puz.start;
-  let n = 0;
-  const once = new Set();
+// What your ticks and projects are worth as they stand: one entry for each thing that earned pieces.
+function puzFound() {
+  const start = puz.start, found = {};
   for (const wk of Object.keys(state.weeks)) {
     const w = state.weeks[wk];
     if (!w || addDaysISO(wk, 6) < start) continue;
     for (let i = 0; i < 7; i++) {
       const d = isoDate(dayDate(wk, i));
       if (d < start) continue;
-      for (const [, it] of itemsOf(w, 'daily')) if (dayDone(it, i)) n += PUZ_ROUTINE;
-      for (const [id, it] of itemsOf(w, 'periodic')) { const st = periodicOn(id, it, d); if (st === 'done' || (st && dayDone(it, i))) n += PUZ_ROUTINE; }
+      for (const [id, it] of itemsOf(w, 'daily')) if (dayDone(it, i)) found[`d:${d}:${id}`] = PUZ_ROUTINE;
+      for (const [id, it] of itemsOf(w, 'periodic')) { const st = periodicOn(id, it, d); if (st === 'done' || (st && dayDone(it, i))) found[`d:${d}:${id}`] = PUZ_ROUTINE; }
     }
-    for (const [, it] of itemsOf(w, 'weekly')) if (periodDone(it)) n += PUZ_ROUTINE;
+    for (const [id, it] of itemsOf(w, 'weekly')) if (periodDone(it)) found[`w:${wk}:${id}`] = PUZ_ROUTINE;
     for (const [id, it] of itemsOf(w, 'once')) {
-      if (it.schedule || once.has(id) || (it.date && it.date < start)) continue;
-      if (onceDoneP(id, it)) { once.add(id); n += PUZ_ONCE; }
+      if (it.schedule || (it.date && it.date < start)) continue;
+      if (onceDoneP(id, it)) found[`o:${id}`] = PUZ_ONCE;
     }
   }
-  for (const p of projects || []) if (p.done_on && p.done_on >= start) n += puzProjectPieces(p);
-  return n + (puz.bank || 0);
+  for (const p of projects || []) if (p.done_on && p.done_on >= start) found[`p:${p.id}`] = puzProjectPieces(p);
+  return found;
 }
-// Pieces already in your jigsaws are never owed back. Deleting a task keeps what it earned (removeCommitment);
-// a shortfall left from before that is written off once, so your next tick earns pieces again. It waits for
-// the cloud copy and your projects, so it isn't worked out from half-loaded data.
+// Once something has earned its pieces they stay yours (puz.got), whatever happens to your list later:
+// unticking, deleting, a calendar event disappearing or a project reopening. Ticking it again adds nothing.
+const puzSum = (o) => Object.values(o).reduce((n, v) => n + v, 0);
+function puzKeep(entries) { // true when something new was added
+  let grew = false;
+  for (const [k, n] of Object.entries(entries || {})) {
+    if (!puz.got) puz.got = {};
+    if (!(puz.got[k] >= n)) { puz.got[k] = n; grew = true; }
+  }
+  return grew;
+}
+function puzEarned() {
+  const found = puzFound();
+  if (!puz.got) return puzSum(found) + (puz.bank || 0); // the record starts in puzSettle
+  if (puzKeep(found)) puzStore();
+  return puzSum(puz.got) + (puz.bank || 0);
+}
+// Starts that record, and counts anything already in your jigsaws as earned, so the next tick always
+// gives pieces. It waits for the cloud copy and your projects, so nothing is worked out from half the data.
 function puzSettle() {
-  if (puz.settled || (sbUser && (projects === null || (!puzLoaded && !puzCloudOff)))) return;
-  const short = puz.archive.length * PUZ_A + (puz.cur ? puz.cur.placed.length : 0) - puzEarned();
-  if (short > 0) puz.bank = (puz.bank || 0) + short;
-  puz.settled = true;
-  puzSave();
+  if ((state.account || sbUser) && (!sbUser || projects === null || (projectsError && !/set up/.test(projectsError)) || (!puzCloudDone && !puzCloudOff))) return;
+  const first = !puz.got, found = puzFound();
+  puzKeep(found);
+  if (!puz.got) puz.got = {};
+  const used = puz.archive.length * PUZ_A + (puz.cur ? puz.cur.placed.length : 0);
+  const short = used - puzSum(puz.got) - (puz.bank || 0);
+  if (short > 0) {
+    // The first time, today's ticks were among those that went to paying back, so they count again.
+    const again = first ? puzSum(Object.fromEntries(Object.entries(found).filter(([k]) => k.startsWith(`d:${todayISO()}:`)))) : 0;
+    puz.bank = (puz.bank || 0) + short + again;
+    puz.seen = used; // only today's pieces are announced as new
+  }
+  delete puz.settled;
+  if (first || short > 0) { puzMemo = null; puzSave(); }
 }
+const puzShown = () => route.page === 'puzzle' || (!route.page && !route.id && ['plan', 'today', 'home'].includes(route.tab));
 function puzStatus() {
   if (puzMemo === null) puzMemo = puzEarned();
   const pool = Math.max(0, puzMemo - puz.archive.length * PUZ_A), placed = puz.cur ? puz.cur.placed.length : 0;
