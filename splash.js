@@ -1,6 +1,7 @@
 // The opening: the five-area wheel spins in, gathers into the app icon, the tick draws itself, then it lifts
-// away. About 3 seconds, once each time the app is opened (once per session in a browser). Reduce Motion
-// shows just the icon, briefly. A tap skips it.
+// away to This week. About 4 seconds, once each time the app is opened (once per session in a browser). It
+// holds on the first frame until the app has drawn, so loading your data can't eat the start of it. Reduce
+// Motion shows just the icon, briefly. A tap skips it.
 (() => {
   try { if (sessionStorage.getItem('splashSeen')) return; sessionStorage.setItem('splashSeen', '1'); } catch { /* private mode: just show it */ }
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -16,6 +17,7 @@
   el.innerHTML = `<div class="sp-stage"><div class="sp-wheel"><svg viewBox="-112 -112 224 224">${wheel}</svg></div>
     <div class="sp-tile"><div class="sp-icon"><div class="sp-glass"><svg viewBox="0 0 100 100"><defs><linearGradient id="sptick" x1="0" y1="1" x2="1" y2="0"><stop offset="0" stop-color="#ee7a5e"/><stop offset="1" stop-color="#f09a52"/></linearGradient></defs><path d="M23 50 L42 69 L77 31"/></svg></div></div></div></div>
     <div class="sp-word">I Commit!</div>`;
+  el.classList.add('wait');
   if (still) el.classList.add('still');
   document.body.appendChild(el);
   document.documentElement.classList.add('splashing');
@@ -23,5 +25,18 @@
   const done = () => { if (gone) return; gone = true; el.remove(); document.documentElement.classList.remove('splashing'); };
   el.addEventListener('animationend', (e) => { if (e.animationName === 'sp-away') done(); });
   el.addEventListener('pointerdown', () => { el.classList.add('skip'); setTimeout(done, 260); });
-  setTimeout(done, still ? 1900 : 3600); // in case an animation never ends
+  const began = Date.now();
+  let timed = false; // the safety timer counts from the first frame that really moves, so a slow device isn't cut off
+  el.addEventListener('animationstart', () => { if (timed) return; timed = true; setTimeout(done, still ? 2400 : 5200); });
+  const start = () => {
+    el.classList.remove('wait');
+    setTimeout(done, 12000); // in case no animation ever runs
+  };
+  const ready = () => { // the app has drawn its first page and the window is on screen (or we've waited long enough)
+    const drawn = document.readyState === 'complete' && document.querySelector('#app[data-tab]') && document.visibilityState === 'visible';
+    if (gone) return;
+    if (drawn || Date.now() - began > 6000) requestAnimationFrame(() => setTimeout(start, 250));
+    else setTimeout(ready, 60);
+  };
+  ready();
 })();

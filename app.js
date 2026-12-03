@@ -546,6 +546,7 @@ function render() {
     : route.id || route.page ? '' : (HOME_AREAS.find((a) => a.tabs.includes(route.tab)) || {}).key || '';
   if (fiveJump && document.getElementById('fiveCard')) { fiveJump = false; setTimeout(goToFive, 80); }
   layoutGarden();
+  paintPets();
   updateStick();
   applyNight();
   if (['plan', 'today', 'home'].includes(route.tab)) puzzleNotify();
@@ -1729,14 +1730,24 @@ const isFiveTask = (t) => isFiveName(t.title);
 let fiveJump = false; // tapped Five things on This week: scroll to the card once Our Tree has drawn it
 // Five things is also a daily routine on This week. Writing them in Our Tree ticks it.
 function tickFiveRoutine(day, create = true) {
-  const c = state.commitments.find((x) => !x.archived && x.freq === 'daily' && x.kind === 'task' && isFiveName(x.name));
-  const w = c && getWeek(weekOf(day), create), it = w && w.items[c.id];
-  if (!it || it.ticks[dayIndexOf(day)]) return;
-  it.ticks[dayIndexOf(day)] = true;
+  const c = state.commitments.find((x) => !x.archived && x.freq === 'daily' && isFiveName(x.name));
+  const w = c && getWeek(weekOf(day), create), it = w && w.items[c.id], i = dayIndexOf(day);
+  if (!it || dayDone(it, i)) return;
+  if (it.kind === 'task') it.ticks[i] = true; else it.counts[i] = it.target;
   save();
+}
+// It's done or it isn't: a Five things routine set up as a counter (say 0/5) becomes a single tick. Days that
+// reached the count stay ticked.
+function oneTapFive() {
+  const old = state.commitments.filter((c) => !c.archived && c.freq === 'daily' && c.kind === 'counter' && isFiveName(c.name));
+  if (!old.length) return;
+  for (const c of old) Object.assign(c, { kind: 'task', target: 1, unit: '' });
+  getWeek(currentWeekKey());
+  save(); render();
 }
 // Everyone gets the routine once (on each device, the first time; not again if you delete it).
 function ensureFiveRoutine() {
+  oneTapFive();
   try { if (localStorage.getItem('fiveRoutine')) return; localStorage.setItem('fiveRoutine', '1'); } catch { return; }
   if (state.commitments.some((c) => isFiveName(c.name))) return;
   state.commitments.push(newCommitment({ name: 'Five things', section: 'Other', freq: 'daily', kind: 'task', hours: 0.25, order: nextOrder() }));
@@ -1826,8 +1837,15 @@ async function saveFiveCatch(form) {
   toast(`Caught up on ${fmtShort(day)}. The tree stays as it was.`);
   await refreshBuddy();
 }
+// From This week: today opens the card you write in; an earlier day opens that day, to read or catch up.
+function openFive(day) {
+  const past = day < fiveDay();
+  fiveSel = past ? day : null; fiveMonth = past ? day.slice(0, 7) : null;
+  fiveJump = true;
+  location.hash = '#/buddy';
+}
 function goToFive() {
-  const card = document.getElementById('fiveCard');
+  const card = fiveSel ? $app.querySelector('.five-read') : document.getElementById('fiveCard');
   if (!card) return;
   card.scrollIntoView({ block: 'center' });
   const empty = [...card.querySelectorAll('input')].find((i) => !i.value);
@@ -3001,6 +3019,16 @@ function reviewPageHtml() {
 
 // ---------- Widget summary ----------
 // The iPhone and Mac apps call widgetSnapshot() from Swift and hand the result to their widgets.
+// For the desktop pet on the Mac (mac/App/DeskPet.swift asks every few seconds): which pet, today's ticks,
+// and whether a task of yours is past its time.
+function petState() {
+  const wk = currentWeekKey(), w = getWeek(wk), d = dayStats(w, todayIndex(wk));
+  const now = new Date(), today = todayISO(), hm = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const fromCalendar = (id) => state.commitments.some((c) => c.id === id && c.source); // lectures just pass
+  const late = itemsOf(w, 'once').filter(isTask).some(([id, it]) => !periodDone(it) && !fromCalendar(id) && !!it.date
+    && (it.date < today || (it.date === today && !!it.time && (it.endTime || it.time) < hm)));
+  return { kind: pet.kind, id: pet.ids[pet.kind], done: d.done, late };
+}
 function widgetSnapshot() {
   const wk = currentWeekKey();
   const w = getWeek(wk);
@@ -5245,9 +5273,13 @@ function planDayHtml(wk, w, i) {
   for (const [id, it] of routine) {
     const ok = dayDone(it, i);
     total++; if (ok) done++;
+    if (it.freq === 'daily' && isFiveName(it.name)) { // the box ticks it in one tap; the rest of the row goes to Our Tree
+      rows.push(`<li class="wb five-row ${ok ? 'done' : ''}"><button class="wbox" data-cell="${wk}:${id}:${i}" aria-pressed="${ok}" aria-label="Five things ${ok ? 'done' : 'not done'}">${ok ? CHECK : ''}</button>
+        <button class="wname" data-act="five-open" data-day="${d}">${escapeHtml(it.name)}</button><button class="wgo" data-act="five-open" data-day="${d}" aria-label="Write your five things in Our Tree">Our tree ›</button></li>`);
+      continue;
+    }
     const prog = it.kind === 'counter' ? `${round2(it.counts[i])}/${round2(it.target)}${it.unit ? ` ${it.unit}` : ''}` : it.freq === 'periodic' ? `every ${everyLabel(it.everyDays || 7)}` : '';
-    const five = isFiveName(it.name) && it.kind === 'task' && d === fiveDay() && !!(sbUser && buddyView && buddyView.five);
-    rows.push(`<li><button class="wb ${ok ? 'done' : ''}" data-cell="${wk}:${id}:${i}" ${five ? 'data-five="1"' : ''} aria-label="${escapeHtml(five ? `Five things: ${ok ? 'written. Read them' : 'write them'} in Our Tree` : cellLabel(it, i))}">
+    rows.push(`<li><button class="wb ${ok ? 'done' : ''}" data-cell="${wk}:${id}:${i}" aria-label="${escapeHtml(cellLabel(it, i))}">
       <span class="wbox">${ok ? CHECK : ''}</span><span class="wname">${escapeHtml(it.name)}</span>${prog || focusMinOf(it, i) ? `<small>${escapeHtml([prog, focusMinOf(it, i) ? fmtMin(focusMinOf(it, i)) : ''].filter(Boolean).join(' · '))}</small>` : ''}</button>${focusBtn(id, wk, i, it)}</li>`);
   }
   const ones = w ? itemsOf(w, 'once').filter(([, it]) => it.date === d && !it.schedule) : [];
@@ -5328,44 +5360,32 @@ function whiteboardColHtml() {
 // once everything is done.
 let barMode = 'today';
 try { barMode = localStorage.getItem('barMode') === 'week' ? 'week' : 'today'; } catch {}
-// The animal on the bar: a cat unless you pick the dog or the bird (tap it to switch; kept on this device).
-const CRITTERS = {
-  cat: `<g class="cr-body">
-    <ellipse class="cr-leg back" cx="10" cy="25" rx="3.2" ry="1.9"/><ellipse class="cr-leg front" cx="21.5" cy="25.4" rx="2.8" ry="1.8"/>
-    <path class="cr-tailc" d="M5.6 17.4C1.4 15.6.8 9 4.6 6.6"/>
-    <ellipse cx="14.6" cy="18.8" rx="10" ry="6.6"/><path class="cr-stripe" d="M11 12.8q1 3 0 6M15 12.4q1 3 0 6.2M19 12.9q.8 2.6 0 5.4"/>
-    <g class="cr-head"><path d="M22.8 9.8 23.4 2.8l4.4 4.6z"/><path d="M29.2 7.2 33.8 3l.3 6.6z"/><path class="cr-in" d="M24 8.6l.4-3.6 2.3 2.5z"/><path class="cr-in" d="M30.5 7.3l2.4-2.2.2 3.4z"/>
-      <circle cx="28.4" cy="12.8" r="6.2"/><path class="cr-nose" d="M32.8 13.4h1.9l-.95 1.1z"/>
-      <circle cx="30.4" cy="11.4" r="1" class="cr-eye open"/><path d="M29.2 11.9q1.2 1 2.4 0" class="cr-eye shut"/>
-      <ellipse cx="32.6" cy="16.3" rx="1.2" ry="1.4" class="cr-mouth"/><circle cx="26.6" cy="14.8" r="1.2" class="cr-cheek"/>
-      <path class="cr-whisk" d="M33.6 15.2l4-.7M33.6 16l4 .5"/></g></g>`,
-  dog: `<g class="cr-body">
-    <ellipse class="cr-leg back" cx="10" cy="25" rx="3.4" ry="2"/><ellipse class="cr-leg front" cx="21.5" cy="25.4" rx="3" ry="1.9"/>
-    <path class="cr-tailc" d="M5 15.6C2.6 13.4 2.6 10.4 4 8.8"/>
-    <ellipse cx="15" cy="18.6" rx="10.5" ry="6.8"/><ellipse class="cr-spot" cx="12" cy="16.2" rx="3.6" ry="2.5"/>
-    <g class="cr-head"><circle cx="27.8" cy="12.6" r="6.1"/><ellipse cx="33.2" cy="14.8" rx="3.3" ry="2.5"/>
-      <ellipse class="cr-ear" cx="24.6" cy="12" rx="2.3" ry="4.6" transform="rotate(16 24.6 12)"/><circle cx="36.1" cy="13.8" r="1.15" class="cr-nose"/>
-      <circle cx="29.6" cy="10.9" r="1" class="cr-eye open"/><path d="M28.4 11.4q1.2 1 2.4 0" class="cr-eye shut"/>
-      <ellipse cx="33.6" cy="17.4" rx="1.3" ry="1.5" class="cr-mouth"/><circle cx="27.4" cy="15.4" r="1.2" class="cr-cheek"/></g></g>`,
-  bird: `<g class="cr-body">
-    <ellipse class="cr-leg back cr-foot" cx="12.4" cy="26" rx="2.2" ry="1"/><ellipse class="cr-leg front cr-foot" cx="17.6" cy="26.2" rx="2.2" ry="1"/>
-    <path d="M6 16.2.8 13.2l1.4 5.6z"/>
-    <ellipse cx="14.2" cy="17.6" rx="9.6" ry="7.6"/><ellipse class="cr-belly" cx="17.2" cy="20.2" rx="5.2" ry="3.8"/>
-    <ellipse class="cr-wing" cx="12" cy="17.2" rx="5.2" ry="3.4" transform="rotate(-14 12 17.2)"/>
-    <g class="cr-head"><path d="M22.4 6.4q1-3 3.2-1.6-1.2.5-1.3 2z"/><circle cx="25" cy="11.2" r="5.6"/><path class="cr-beak" d="M30.2 10.6 34 11.9l-3.8 1.4z"/>
-      <circle cx="26.9" cy="10.2" r=".95" class="cr-eye open"/><path d="M25.8 10.7q1.1.9 2.2 0" class="cr-eye shut"/>
-      <ellipse cx="30.8" cy="12.3" rx="1" ry="1.2" class="cr-mouth"/><circle cx="25.4" cy="13.4" r="1.1" class="cr-cheek"/></g></g>`,
-};
-const CRITTER_NAMES = { cat: 'cat', dog: 'dog', bird: 'bird' };
-let critterKind = 'cat';
-try { critterKind = CRITTERS[localStorage.getItem('critter')] ? localStorage.getItem('critter') : 'cat'; } catch {}
-const critterSvg = () => `<svg viewBox="0 0 40 30" aria-hidden="true">${CRITTERS[critterKind]}<text x="33" y="5" class="cr-z">z</text><text x="37" y="1" class="cr-z z2">z</text></svg>`;
-function nextCritter() {
-  const kinds = Object.keys(CRITTERS);
-  critterKind = kinds[(kinds.indexOf(critterKind) + 1) % kinds.length];
-  try { localStorage.setItem('critter', critterKind); } catch {}
-  render();
-  toast(`Now a ${CRITTER_NAMES[critterKind]}. Tap it again to switch.`);
+// The animal on the bar is a pixel pet (pets.js). Tap it to choose another; kept on this device.
+const pet = { kind: 'cat', ids: { cat: 'calico', dog: 'corgi', bird: 'budgie' } };
+try {
+  const saved = JSON.parse(localStorage.getItem('pet') || 'null'), before = localStorage.getItem('critter'); // 'critter': the earlier drawings
+  if (saved) { if (Pets.FAMILY[saved.kind]) pet.kind = saved.kind; for (const k of Object.keys(pet.ids)) if (saved.ids && Pets.has(k, saved.ids[k])) pet.ids[k] = saved.ids[k]; }
+  else if (Pets.FAMILY[before]) pet.kind = before;
+} catch {}
+const petName = () => Pets.FAMILY[pet.kind][1][pet.ids[pet.kind]].name;
+const petCanvas = (kind, id, mood) => `<canvas class="pet" width="${Pets.W}" height="${Pets.H}" data-pet="${kind}:${id}:${mood}" aria-hidden="true"></canvas>`;
+const stillPets = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function paintPets() {
+  const t = stillPets() ? 0 : performance.now();
+  document.querySelectorAll('canvas[data-pet]').forEach((cv) => { const [kind, id, mood] = cv.dataset.pet.split(':'); Pets.paint(cv, kind, id, mood, t); });
+}
+setInterval(() => { if (document.visibilityState === 'visible' && !stillPets()) paintPets(); }, 120);
+function petSheetHtml() {
+  return `<div class="sheet-head"><h3>Your pet</h3><p class="muted">It runs along your progress bar. Your choice is kept on this device.</p></div>
+    <div class="pbar-seg" role="group" aria-label="Animal">${Object.entries(Pets.FAMILY).map(([k, [label]]) => `<button data-act="pet-kind" data-kind="${k}" aria-pressed="${k === pet.kind}">${label}</button>`).join('')}</div>
+    <div class="pet-grid">${Object.entries(Pets.FAMILY[pet.kind][1]).map(([id, c]) => `<button class="pet-opt" data-act="pet-pick" data-id="${id}" aria-pressed="${pet.ids[pet.kind] === id}">${petCanvas(pet.kind, id, 'sit')}<span>${c.name}</span></button>`).join('')}</div>
+    <button class="btn primary full" data-act="close">Done</button>`;
+}
+function openPetSheet() { openSheet(petSheetHtml()); paintPets(); }
+function choosePet(kind, id) {
+  pet.kind = kind; if (id) pet.ids[kind] = id;
+  try { localStorage.setItem('pet', JSON.stringify(pet)); } catch {}
+  render(); openPetSheet();
 }
 function critterMood(done) {
   const h = new Date().getHours();
@@ -5391,7 +5411,7 @@ function progressBarHtml(wk, w, cur) {
     <div class="pbar-top">${cur ? `<div class="pbar-seg" role="group" aria-label="Show progress for">${[['today', 'Today'], ['week', 'This week']].map(([k, l]) =>
       `<button data-act="bar-mode" data-m="${k}" aria-pressed="${barMode === k}">${l}</button>`).join('')}</div>` : ''}<span class="pbar-n">${label}</span></div>
     <div class="pbar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p)}" aria-label="${label}">
-      <i style="width:${p}%"></i><button type="button" class="critter" data-act="critter" data-kind="${critterKind}" style="--at:${p}%" title="Your ${CRITTER_NAMES[critterKind]} is ${says}. Tap to switch animal" aria-label="Your ${CRITTER_NAMES[critterKind]} is ${says}. Switch animal">${critterSvg()}</button></div>
+      <i style="width:${p}%"></i><button type="button" class="critter" data-act="pet-open" style="--at:${p}%" title="Your ${petName().toLowerCase()} is ${says}. Tap to choose another" aria-label="Your ${petName().toLowerCase()} is ${says}. Choose another">${petCanvas(pet.kind, pet.ids[pet.kind], mood)}</button></div>
   </div>`;
 }
 function planHtml() {
@@ -6302,6 +6322,7 @@ function puzzleCardHtml() {
     <div class="card-head"><h2>Jigsaw</h2><span class="hint">${cur.placed.length}/${PUZ_A} placed</span></div>
     <span class="pz-bar" style="--p:${Math.round((cur.placed.length / PUZ_A) * 100)}%" aria-hidden="true"><i></i></span>
     <p class="small">${st.tray ? `${st.tray} piece${st.tray === 1 ? '' : 's'} ready to place` : 'No pieces waiting'}${st.waiting ? ` · ${st.waiting} saved for the next jigsaw` : ''}</p>
+    <p class="small muted">${st.earned} earned from your ticks so far (a routine is worth ${PUZ_ROUTINE}).</p>
     <a class="btn ${st.tray ? 'primary' : ''}" href="#/puzzle">${st.tray ? `Place ${st.tray} piece${st.tray === 1 ? '' : 's'} ›` : 'Open the jigsaw ›'}</a>
   </aside>`;
 }
@@ -6493,10 +6514,11 @@ const dayFull = (d) => { const el = d && $app.querySelector(`[data-wday="${d}"] 
 // Runs a tick (or untick) on This week: Undo to take it back, and ribbons round the day if that finished it.
 function tickOnPlan(el, fn) {
   const day = el.closest('[data-wday]') && el.closest('[data-wday]').dataset.wday, was = dayFull(day), before = snapState();
-  const on = !(el.closest('.done') || el.classList.contains('done'));
+  const on = !(el.closest('.done') || el.classList.contains('done')), had = puzEarned();
   fn();
   buzz();
-  offerUndo(on ? 'Ticked' : 'Unticked', before);
+  const got = puzEarned() - had; // Undo's message would cover the jigsaw's own, so it carries the pieces
+  offerUndo(`${on ? 'Ticked' : 'Unticked'}${got > 0 ? ` · +${got} jigsaw pieces` : ''}`, before);
   if (day && !was && dayFull(day)) celebrate(day);
 }
 function celebrate(d) {
@@ -6587,13 +6609,15 @@ document.addEventListener('click', (e) => {
   if (cell) {
     const p = press; press = null;
     if (p && p.key === cell.dataset.cell && (p.fired || p.moved)) return;
-    if (cell.dataset.five) { fiveJump = true; location.hash = '#/buddy'; return; } // written in Our Tree, which ticks it
     const { it, i } = cellRef(cell.dataset.cell);
     if (!it) return;
     const go = () => {
       if (it.kind === 'task') {
         it.ticks[i] = !it.ticks[i];
         if (!it.ticks[i]) it.mins[i] = null;
+        save();
+      } else if (isFiveName(it.name)) { // an older week where it was still a counter: one tap all the same
+        it.counts[i] = reached(it.counts[i], it.target) ? 0 : it.target;
         save();
       } else {
         bumpCount(cell.dataset.cell, 1);
@@ -6643,11 +6667,14 @@ document.addEventListener('click', (e) => {
     case 'buddy-leave': leavePact(); break;
     case 'tree-tick': if (buddyView) treeTick(btn.dataset.id, !myTicks(buddyView).has(btn.dataset.id)); break;
     case 'tree-task-del': treeRemoveTask(btn.dataset.id); break;
-    case 'five-go': goToFive(); break;
+    case 'five-go': if (fiveSel) { fiveSel = null; render(); } goToFive(); break;
+    case 'five-open': openFive(btn.dataset.day); break;
     case 'isl-season': setIsland('season', btn.dataset.v); break;
     case 'isl-pet': setIsland('pet', btn.dataset.v); break;
     case 'fd-tip-ok': try { localStorage.setItem('fdTipSeen', '1'); } catch {} render(); break;
-    case 'critter': nextCritter(); break;
+    case 'pet-open': openPetSheet(); break;
+    case 'pet-kind': choosePet(btn.dataset.kind); break;
+    case 'pet-pick': choosePet(pet.kind, btn.dataset.id); break;
     case 'night': nightMode = btn.dataset.v; try { localStorage.setItem('night', nightMode); } catch {} applyNight(); btn.closest('.menu-night').outerHTML = nightRow(); break;
     case 'bar-mode': barMode = btn.dataset.m === 'week' ? 'week' : 'today'; try { localStorage.setItem('barMode', barMode); } catch {} render(); break;
     case 'five-day': openFiveDay(btn.dataset.day); break;
@@ -7068,7 +7095,8 @@ let reloadingForUpdate = false;
       if (!hadController || reloadingForUpdate) return;
       if (formOpen() || sheetCtx) { toast('App updated. It will refresh next time you open it.'); return; }
       reloadingForUpdate = true;
-      writeState().catch(() => {}).finally(() => location.reload());
+      const reload = () => { if (document.getElementById('splash')) setTimeout(reload, 300); else writeState().catch(() => {}).finally(() => location.reload()); };
+      reload();
     });
   }
 })();
