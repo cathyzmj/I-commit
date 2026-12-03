@@ -27,8 +27,6 @@ targets:
       - Shared
       - Notify
       - Auth
-      - path: ../pets.js # the desktop pet draws with the web app's own file
-        buildPhase: resources
     info:
       path: App/Info.plist
       properties:

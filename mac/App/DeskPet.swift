@@ -1,32 +1,34 @@
 import AppKit
-import JavaScriptCore
 import SwiftUI
 
-/// The desktop pet: your pixel pet in a small see-through window that floats over other apps. Drag it
+/// The desktop pet: your animal in a small see-through window that floats over other apps. Drag it
 /// anywhere; double-click it to open I Commit!. It shows a note while Apple Music or Spotify is playing, a
-/// heart after a tick and a drop when a task is past its time; it yawns late in the evening and sleeps at
-/// night or when the Mac is left alone. It only knows your own day: there's nothing to do with other people.
-/// The pictures come from pets.js (the same file the web app draws with), run here without a web page.
+/// heart after a tick and worry lines when a task is past its time; it sleeps at night or when the Mac is
+/// left alone. It only knows your own day: there's nothing to do with other people.
+/// The app ships with no pictures. They come from the pet file you loaded in the web app (kept on this Mac
+/// as mypets.json in the app's own folder); without one there's no pet.
 @MainActor
 final class DeskPet: NSObject {
     static let shared = DeskPet()
     static let key = "deskPet" // the on/off switch (Pet menu)
     static var enabled: Bool { UserDefaults.standard.object(forKey: key) as? Bool ?? true }
 
-    private static let scale: CGFloat = 3
-    private static let size = NSSize(width: 42 * scale, height: 40 * scale)
+    private static let size = NSSize(width: 84, height: 84)
 
     private weak var web: WebController?
     private var openWindow: (() -> Void)?
     private var panel: NSPanel?
     private let view = PetView(frame: NSRect(origin: .zero, size: DeskPet.size))
     private var timers: [Timer] = []
-    private let painter = PetPainter()
+    private let pictures = PetPictures()
+    private var offered = false // handed the saved pet file to the page
+    private var fetching = false
     private let born = Date()
 
+    var hasPets: Bool { pictures.pack != nil }
+
     // what the pet reacts to
-    private var kind = UserDefaults.standard.string(forKey: "deskPetKind") ?? "cat"
-    private var breed = UserDefaults.standard.string(forKey: "deskPetBreed") ?? "calico"
+    private var chosen = UserDefaults.standard.string(forKey: "deskPetId") ?? ""
     private var done: Int?
     private var late = false
     private var heartUntil = Date.distantPast
@@ -37,7 +39,6 @@ final class DeskPet: NSObject {
         self.web = web
         self.openWindow = openWindow
         if first {
-            view.scale = Self.scale
             view.onOpen = { [weak self] in self?.openApp() }
             view.onMoved = { [weak self] in self?.savePosition() }
             view.makeMenu = { [weak self] in self?.menu() }
@@ -56,7 +57,7 @@ final class DeskPet: NSObject {
         }
         let panel = self.panel ?? makePanel()
         self.panel = panel
-        panel.orderFrontRegardless()
+        showIfReady()
         guard timers.isEmpty else { return }
         timers = [
             Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { _ in MainActor.assumeIsolated { DeskPet.shared.redraw() } },
@@ -65,6 +66,10 @@ final class DeskPet: NSObject {
         timers.forEach { RunLoop.main.add($0, forMode: .common) } // keep moving while a menu is open or it's dragged
         readPage()
         redraw()
+    }
+
+    private func showIfReady() {
+        if Self.enabled && hasPets { panel?.orderFrontRegardless() } else { panel?.orderOut(nil) }
     }
 
     private func makePanel() -> NSPanel {
@@ -140,17 +145,33 @@ final class DeskPet: NSObject {
         }
     }
 
-    private struct PageState: Decodable { let kind: String, id: String, done: Int, late: Bool }
+    private struct PageState: Decodable { let ready: Bool, pack: String, id: String, done: Int, late: Bool }
 
     private func take(_ now: PageState) {
-        if painter.has(now.kind, now.id), (now.kind, now.id) != (kind, breed) {
-            (kind, breed) = (now.kind, now.id)
-            UserDefaults.standard.set(kind, forKey: "deskPetKind")
-            UserDefaults.standard.set(breed, forKey: "deskPetBreed")
+        if !now.id.isEmpty && now.id != chosen {
+            chosen = now.id
+            UserDefaults.standard.set(chosen, forKey: "deskPetId")
         }
         if let before = done, now.done > before { heartUntil = Date().addingTimeInterval(6) }
         done = now.done
         late = now.late
+        guard now.ready else { return }
+        if now.pack == "removed" { // you removed the pictures in the app
+            if hasPets { pictures.forget(); showIfReady() }
+        } else if now.pack.isEmpty { // a fresh page (e.g. after signing out): give it the file kept on this Mac
+            guard !offered, let text = pictures.text else { return }
+            offered = true
+            web?.webView.callAsyncJavaScript("return await petImport(text)", arguments: ["text": text], in: nil, in: .page, completionHandler: nil)
+        } else if now.pack != pictures.pack?.stamp && !fetching { // a pet file was loaded in the app
+            fetching = true
+            web?.webView.evaluateJavaScript("petPackText()") { result, _ in
+                MainActor.assumeIsolated {
+                    let pet = DeskPet.shared
+                    pet.fetching = false
+                    if let text = result as? String, pet.pictures.keep(text) { pet.showIfReady() }
+                }
+            }
+        }
     }
 
     /// Music and Spotify announce play and pause to the whole Mac. (Music in a web browser isn't announced.)
@@ -172,64 +193,100 @@ final class DeskPet: NSObject {
         if let id = app?.bundleIdentifier { playing.remove(id) }
     }
 
-    private func mood() -> (String, String?) {
+    private func mood() -> (pose: String, sign: String?) {
         if view.dragging { return ("run", nil) }
-        if Date() < heartUntil { return ("happy", "heart") }
-        let anyInput = CGEventType(rawValue: ~0)!
-        if CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) > 300 { return ("sleep", nil) }
+        if Date() < heartUntil { return ("sit", "heart") }
         let hour = Calendar.current.component(.hour, from: Date())
-        let base = hour >= 23 || hour < 6 ? "sleep" : hour >= 21 ? "yawn" : "sit"
-        if !playing.isEmpty { return (base == "sleep" ? "sit" : base, "music") }
-        if late && base != "sleep" { return (base, "sweat") }
-        return (base, nil)
+        let night = hour >= 23 || hour < 6
+        if !playing.isEmpty { return (night ? "sleep" : "sit", Int(Date().timeIntervalSince(born) / 1.3) % 2 == 0 ? "note" : "notes") }
+        let anyInput = CGEventType(rawValue: ~0)!
+        if night || CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: anyInput) > 300 { return ("sleep", nil) }
+        return ("sit", late ? "gloom" : nil)
     }
 
     private func redraw() {
-        let (mood, sign) = mood()
-        let t = Date().timeIntervalSince(born) * 1000
-        guard let grid = painter.grid(kind, breed, mood, t, sign) else { return }
-        view.show(grid, mirrored: view.dragging && view.headingLeft)
+        guard let pet = pictures.pet(chosen) else { return }
+        let (pose, sign) = mood()
+        let frames = pet.frames[pose] ?? []
+        guard !frames.isEmpty else { return }
+        let step = ["sit": 0.6, "run": 0.11, "sleep": 0.8][pose] ?? 0.6 // the same pace as on the progress bar
+        let frame = frames[Int(Date().timeIntervalSince(born) / step) % frames.count]
+        view.show(frame, mirrored: view.dragging && view.headingLeft, sign: sign.flatMap { pictures.signs[$0] }, signAt: pet.x)
         view.setAccessibilityLabel("Desktop pet. Double-click to open I Commit!")
     }
 }
 
-/// Runs pets.js and hands back its pixels.
+/// The pet file: read from disk, checked, and turned into pictures.
 @MainActor
-private final class PetPainter {
-    private let context = JSContext()
-    private lazy var pets: JSValue? = {
-        guard let url = Bundle.main.url(forResource: "pets", withExtension: "js"),
-              let source = try? String(contentsOf: url, encoding: .utf8) else { NSLog("I Commit: pets.js is missing"); return nil }
-        context?.exceptionHandler = { _, error in NSLog("I Commit: pets.js: \(error?.toString() ?? "unknown error")") }
-        context?.evaluateScript(source)
-        let value = context?.objectForKeyedSubscript("Pets")
-        return value?.isUndefined == false ? value : nil
-    }()
+private final class PetPictures {
+    struct Pack: Decodable {
+        struct Pet: Decodable { let id: String, x: Double, frames: [String: [String]] }
+        let stamp: String, pets: [Pet], signs: [String: String]
+    }
+    struct Pet { let x: CGFloat, frames: [String: [NSImage]] }
 
-    func has(_ kind: String, _ id: String) -> Bool {
-        pets?.invokeMethod("has", withArguments: [kind, id])?.toBool() ?? false
+    private(set) var pack: Pack?
+    private(set) var text: String?
+    private(set) var signs: [String: NSImage] = [:]
+    private var made: [String: Pet] = [:]
+
+    private static var file: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("mypets.json")
     }
 
-    /// Rows of colours; nil is see-through.
-    func grid(_ kind: String, _ id: String, _ mood: String, _ t: Double, _ sign: String?) -> [[String?]]? {
-        let known = has(kind, id) ? (kind, id) : ("cat", "calico")
-        let rows = pets?.invokeMethod("grid", withArguments: [known.0, known.1, mood, t, sign ?? ""])?.toArray()
-        return rows?.map { row in (row as? [Any])?.map { $0 as? String } ?? [] }
+    init() {
+        if let saved = try? String(contentsOf: Self.file, encoding: .utf8) { _ = use(saved) }
+    }
+
+    /// Uses a pet file from the app and keeps it for next time.
+    func keep(_ next: String) -> Bool {
+        guard use(next) else { return false }
+        try? FileManager.default.createDirectory(at: Self.file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        do { try next.write(to: Self.file, atomically: true, encoding: .utf8) } catch { NSLog("I Commit: couldn't keep the pet file: \(error)") }
+        return true
+    }
+
+    func forget() {
+        pack = nil; text = nil; signs = [:]; made = [:]
+        try? FileManager.default.removeItem(at: Self.file)
+    }
+
+    private func use(_ next: String) -> Bool {
+        guard let data = next.data(using: .utf8), let read = try? JSONDecoder().decode(Pack.self, from: data), !read.pets.isEmpty else { return false }
+        pack = read; text = next; made = [:]
+        signs = read.signs.compactMapValues(Self.picture)
+        return true
+    }
+
+    func pet(_ id: String) -> Pet? {
+        guard let found = pack?.pets.first(where: { $0.id == id }) ?? pack?.pets.first else { return nil }
+        if let ready = made[found.id] { return ready }
+        let pet = Pet(x: found.x / 2, frames: found.frames.mapValues { $0.compactMap(Self.picture) })
+        made[found.id] = pet
+        return pet
+    }
+
+    private static func picture(_ url: String) -> NSImage? {
+        guard url.hasPrefix("data:image/png;base64,"), let data = Data(base64Encoded: String(url.dropFirst(22))),
+              let rep = NSBitmapImageRep(data: data) else { return nil }
+        let image = NSImage(size: NSSize(width: rep.pixelsWide, height: rep.pixelsHigh))
+        image.addRepresentation(rep)
+        return image
     }
 }
 
-/// Draws the pixels, and turns the mouse into dragging, double-clicking and a right-click menu.
+/// Draws the pet, and turns the mouse into dragging, double-clicking and a right-click menu.
 final class PetView: NSView {
-    var scale: CGFloat = 3
     var onOpen: () -> Void = {}
     var onMoved: () -> Void = {}
     var makeMenu: () -> NSMenu? = { nil }
     private(set) var dragging = false
     private(set) var headingLeft = false
-    private var grid: [[String?]] = []
+    private var picture: NSImage?
+    private var sign: NSImage?
+    private var signAt: CGFloat = 42
     private var mirrored = false
     private var grab: (mouse: NSPoint, origin: NSPoint)?
-    private var colours: [String: NSColor] = [:]
 
     override var isFlipped: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -237,32 +294,28 @@ final class PetView: NSView {
     override func accessibilityRole() -> NSAccessibility.Role? { .button }
     override func accessibilityPerformPress() -> Bool { onOpen(); return true }
 
-    func show(_ next: [[String?]], mirrored flip: Bool) {
-        guard next != grid || flip != mirrored else { return }
-        grid = next
-        mirrored = flip
+    func show(_ next: NSImage, mirrored flip: Bool, sign nextSign: NSImage?, signAt x: CGFloat) {
+        guard next !== picture || nextSign !== sign || flip != mirrored else { return }
+        (picture, mirrored, sign, signAt) = (next, flip, nextSign, x)
         needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        for (y, row) in grid.enumerated() {
-            for (x, name) in row.enumerated() {
-                guard let name else { continue }
-                colour(name).setFill()
-                let column = mirrored ? row.count - 1 - x : x
-                NSRect(x: CGFloat(column) * scale, y: CGFloat(y) * scale, width: scale, height: scale).fill()
-            }
+        guard let picture else { return }
+        NSGraphicsContext.saveGraphicsState()
+        if mirrored { // running to the left
+            let turn = NSAffineTransform()
+            turn.translateX(by: bounds.width, yBy: 0)
+            turn.scaleX(by: -1, yBy: 1)
+            turn.concat()
         }
-    }
-
-    private func colour(_ name: String) -> NSColor {
-        if let known = colours[name] { return known }
-        var hex = String(name.dropFirst())
-        if hex.count == 3 { hex = hex.map { "\($0)\($0)" }.joined() }
-        let v = UInt32(hex, radix: 16) ?? 0
-        let made = NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
-        colours[name] = made
-        return made
+        picture.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        NSGraphicsContext.restoreGraphicsState()
+        if let sign { // above its head
+            let size = NSSize(width: sign.size.width / 2, height: sign.size.height / 2)
+            sign.draw(in: NSRect(x: signAt - size.width / 2, y: 1, width: size.width, height: size.height),
+                      from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
     }
 
     override func mouseDown(with event: NSEvent) {

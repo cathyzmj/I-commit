@@ -3030,7 +3030,8 @@ function petState() {
   const fromCalendar = (id) => state.commitments.some((c) => c.id === id && c.source); // lectures just pass
   const late = itemsOf(w, 'once').filter(isTask).some(([id, it]) => !periodDone(it) && !fromCalendar(id) && !!it.date
     && (it.date < today || (it.date === today && !!it.time && (it.endTime || it.time) < hm)));
-  return { kind: pet.kind, id: pet.ids[pet.kind], done: d.done, late };
+  const removed = !petPack && localStorage.getItem('petRemoved') === '1';
+  return { ready: petReady, pack: petPack ? petPack.stamp : removed ? 'removed' : '', id: petNow() ? petNow().id : '', done: d.done, late };
 }
 function widgetSnapshot() {
   const wk = currentWeekKey();
@@ -5359,42 +5360,130 @@ function whiteboardColHtml() {
   </aside>`;
 }
 // The bar at the top of This week: today or the whole week (your choice, kept on this device), with a small
-// animal on it. It runs along while there's something left, yawns late in the evening and sleeps at night or
-// once everything is done.
+// animal on it. It sits while there's something left, runs to the new point when you tick, and sleeps at night
+// or once everything is done.
 let barMode = 'today';
 try { barMode = localStorage.getItem('barMode') === 'week' ? 'week' : 'today'; } catch {}
-// The animal on the bar is a pixel pet (pets.js). Tap it to choose another; kept on this device.
-const pet = { kind: 'cat', ids: { cat: 'calico', dog: 'corgi', bird: 'budgie' } };
-try {
-  const saved = JSON.parse(localStorage.getItem('pet') || 'null'), before = localStorage.getItem('critter'); // 'critter': the earlier drawings
-  if (saved) { if (Pets.FAMILY[saved.kind]) pet.kind = saved.kind; for (const k of Object.keys(pet.ids)) if (saved.ids && Pets.has(k, saved.ids[k])) pet.ids[k] = saved.ids[k]; }
-  else if (Pets.FAMILY[before]) pet.kind = before;
-} catch {}
-const petName = () => Pets.FAMILY[pet.kind][1][pet.ids[pet.kind]].name;
-const petCanvas = (kind, id, mood) => `<canvas class="pet" width="${Pets.W}" height="${Pets.H}" data-pet="${kind}:${id}:${mood}" aria-hidden="true"></canvas>`;
+// The app ships with no animal pictures of its own. You load a "pet file" (your own pictures, already cut into
+// frames), and it stays on this device: never synced or uploaded. The Mac app's desktop pet reads it from here.
+const PET_MS = { sit: 600, run: 110, sleep: 800 };
+const PET_PNG = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+let petPack = null, petReady = false, petId = '';
+try { petId = (JSON.parse(localStorage.getItem('pet') || 'null') || {}).id || ''; } catch {}
+const petNow = () => petPack && (petPack.pets.find((p) => p.id === petId) || petPack.pets[0]);
 const stillPets = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-function paintPets() {
-  const t = stillPets() ? 0 : performance.now();
-  document.querySelectorAll('canvas[data-pet]').forEach((cv) => { const [kind, id, mood] = cv.dataset.pet.split(':'); Pets.paint(cv, kind, id, mood, t); });
+// Reads a pet file, keeping only what's expected; every picture has to be a PNG written into the file.
+function readPetPack(text) {
+  if (typeof text !== 'string' || text.length > 8e6) return null;
+  let d;
+  try { d = JSON.parse(text); } catch { return null; }
+  if (!d || d.v !== 1 || !Array.isArray(d.pets)) return null;
+  const pngs = (a) => Array.isArray(a) && a.length > 0 && a.length <= 12 && a.every((x) => typeof x === 'string' && PET_PNG.test(x));
+  const pets = d.pets.slice(0, 40).filter((p) => p && /^[a-z0-9-]{1,30}$/.test(p.id) && p.frames && pngs(p.frames.sit) && pngs(p.frames.run) && pngs(p.frames.sleep))
+    .map((p) => ({ id: p.id, name: String(p.name || p.id).slice(0, 40), kind: p.kind === 'dog' ? 'dog' : 'cat', x: Math.min(168, Math.max(0, Number(p.x) || 84)),
+      frames: { sit: p.frames.sit, run: p.frames.run, sleep: p.frames.sleep } }));
+  if (!pets.length) return null;
+  const signs = {};
+  for (const k of ['heart', 'note', 'notes', 'gloom']) if (d.signs && PET_PNG.test(d.signs[k] || '')) signs[k] = d.signs[k];
+  return { v: 1, stamp: String(d.stamp || '1').slice(0, 20), pets, signs, credit: String(d.credit || '').slice(0, 300) };
 }
-setInterval(() => { if (document.visibilityState === 'visible' && !stillPets()) paintPets(); }, 120);
+function petStore(mode, run) {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('icommit-pets', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('kv');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result, tx = db.transaction('kv', mode), req = run(tx.objectStore('kv'));
+      tx.oncomplete = () => { db.close(); resolve(req.result); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    };
+  });
+}
+function petsChanged() {
+  if (!state) return; // still starting up: the first drawing will include the pet
+  const open = !!document.querySelector('.pet-sheet');
+  if (route.tab === 'plan' && !typing()) render();
+  if (open) openPetSheet();
+}
+petStore('readonly', (s) => s.get('pack')).then((saved) => { if (saved && !petPack) { petPack = saved; petsChanged(); } }).catch(() => {}).finally(() => { petReady = true; });
+async function petImport(text) {
+  const pack = readPetPack(text);
+  if (!pack) { toast('That isn’t a pet file'); return false; }
+  petPack = pack;
+  try { localStorage.removeItem('petRemoved'); await petStore('readwrite', (s) => s.put(pack, 'pack')); } catch { toast('The pictures couldn’t be saved on this device'); }
+  petsChanged();
+  return true;
+}
+async function petRemove() {
+  if (!confirm('Remove the pet pictures from this device?')) return;
+  petPack = null;
+  try { localStorage.setItem('petRemoved', '1'); await petStore('readwrite', (s) => s.delete('pack')); } catch {}
+  petsChanged();
+}
+const petPackText = () => (petPack ? JSON.stringify(petPack) : ''); // for the Mac app
 function petSheetHtml() {
-  return `<div class="sheet-head"><h3>Your pet</h3><p class="muted">It runs along your progress bar. Your choice is kept on this device.</p></div>
-    <div class="pbar-seg" role="group" aria-label="Animal">${Object.entries(Pets.FAMILY).map(([k, [label]]) => `<button data-act="pet-kind" data-kind="${k}" aria-pressed="${k === pet.kind}">${label}</button>`).join('')}</div>
-    <div class="pet-grid">${Object.entries(Pets.FAMILY[pet.kind][1]).map(([id, c]) => `<button class="pet-opt" data-act="pet-pick" data-id="${id}" aria-pressed="${pet.ids[pet.kind] === id}">${petCanvas(pet.kind, id, 'sit')}<span>${c.name}</span></button>`).join('')}</div>
-    <button class="btn primary full" data-act="close">Done</button>`;
+  const pick = '<input type="file" id="petFile" accept=".json,application/json" hidden>';
+  if (!petPack) return `<div class="sheet-head pet-sheet"><h3>Your pet</h3><p class="muted">Load a pet file to put your own animal on the progress bar. The pictures stay on this device.</p></div>
+    <label class="btn primary full">Choose a pet file…${pick}</label>
+    <button class="btn" data-act="close">Cancel</button>`;
+  return `<div class="sheet-head pet-sheet"><h3>Your pet</h3><p class="muted">It sits on your progress bar. The pictures stay on this device.</p></div>
+    <div class="pet-grid">${petPack.pets.map((p) => `<button class="pet-opt" data-act="pet-pick" data-id="${p.id}" aria-pressed="${petNow().id === p.id}"><img class="pet" alt="" data-pet="${p.id}" src="${p.frames.sit[0]}"><span>${escapeHtml(p.name)}</span></button>`).join('')}</div>
+    <button class="btn primary full" data-act="close">Done</button>
+    <div class="pet-more"><label class="mini-btn">Load another pet file…${pick}</label><button class="mini-btn" data-act="pet-remove">Remove pictures</button></div>
+    ${petPack.credit ? `<p class="help">${escapeHtml(petPack.credit)}</p>` : ''}`;
 }
-function openPetSheet() { openSheet(petSheetHtml()); paintPets(); }
-function choosePet(kind, id) {
-  pet.kind = kind; if (id) pet.ids[kind] = id;
-  try { localStorage.setItem('pet', JSON.stringify(pet)); } catch {}
+function openPetSheet() { openSheet(petSheetHtml()); }
+function choosePet(id) {
+  petId = id;
+  try { localStorage.setItem('pet', JSON.stringify({ id })); } catch {}
   render(); openPetSheet();
 }
+// The bar and the pet glide from where they are to the new point, however often the page is redrawn meanwhile.
+let barAt = null, barMove = null, barArrived = -1e9;
+function barValue(now = performance.now()) {
+  if (!barMove) return barAt;
+  const k = Math.min(1, (now - barMove.t0) / barMove.ms);
+  if (k >= 1) {
+    if (barMove.to > barMove.from) barArrived = now;
+    barAt = barMove.to; barMove = null;
+    return barAt;
+  }
+  const eased = k < 0.5 ? 2 * k * k : 1 - ((2 - 2 * k) ** 2) / 2;
+  return barMove.from + (barMove.to - barMove.from) * eased;
+}
+function barAim(p) {
+  const aim = barMove ? barMove.to : barAt;
+  if (barAt === null || stillPets()) { barAt = p; barMove = null; } else if (p !== aim) {
+    const from = barValue();
+    barAt = from;
+    barMove = { from, to: p, t0: performance.now(), ms: Math.min(2600, 1100 + Math.abs(p - from) * 20) };
+  }
+  return barValue();
+}
+function petFrame(p, pose, now) {
+  const frames = p.frames[pose];
+  return frames[stillPets() ? 0 : Math.floor(now / PET_MS[pose]) % frames.length];
+}
+function paintPets() {
+  const now = performance.now(), moving = !!barMove, at = barValue(now);
+  const fill = document.querySelector('.pbar-track > i'), critter = document.querySelector('.critter');
+  if (moving && fill && critter) { fill.style.width = `${at}%`; critter.style.setProperty('--at', `${at}%`); }
+  if (!petPack) return;
+  document.querySelectorAll('img[data-pet]').forEach((img) => {
+    const onBar = img.dataset.pet === 'bar';
+    const p = onBar ? petNow() : petPack.pets.find((x) => x.id === img.dataset.pet);
+    if (!p) return;
+    const src = petFrame(p, onBar ? (barMove ? 'run' : img.dataset.rest) : 'sit', now);
+    if (img.getAttribute('src') !== src) img.setAttribute('src', src);
+    if (onBar) img.style.transform = barMove && barMove.to < barMove.from ? 'scaleX(-1)' : '';
+  });
+  const heart = document.querySelector('.pet-sign');
+  if (heart) heart.hidden = !!barMove || now - barArrived > 2500;
+}
+setInterval(() => { if (document.visibilityState === 'visible') paintPets(); }, 33);
 function critterMood(done) {
   const h = new Date().getHours();
-  if (h >= 23 || h < 6 || done) return 'sleep';
-  if (h >= 21) return 'yawn';
-  return 'run';
+  return h >= 23 || h < 6 || done ? 'sleep' : 'sit';
 }
 function progressBarHtml(wk, w, cur) {
   const week = !cur || barMode === 'week';
@@ -5408,13 +5497,16 @@ function progressBarHtml(wk, w, cur) {
     pct = d.total ? d.done / d.total : 0;
     label = d.total ? `${d.done} of ${d.total} done today` : 'Nothing planned today';
   }
-  const p = Math.round(Math.min(1, pct) * 1000) / 10, mood = cur ? critterMood(pct >= 1) : 'sleep';
-  const says = { run: 'running along', yawn: 'yawning', sleep: 'asleep' }[mood];
-  return `<div class="pbar" data-mood="${mood}">
+  const p = Math.round(Math.min(1, pct) * 1000) / 10, rest = cur ? critterMood(pct >= 1) : 'sleep';
+  const at = Math.round(barAim(p) * 100) / 100, animal = petNow();
+  const label2 = animal ? `Your ${animal.name.toLowerCase()}. Choose another` : 'Add your pet pictures';
+  const inside = animal ? `<img class="pet" alt="" draggable="false" data-pet="bar" data-rest="${rest}" src="${petFrame(animal, barMove ? 'run' : rest, performance.now())}">${petPack.signs.heart
+    ? `<img class="pet-sign" alt="" src="${petPack.signs.heart}" style="--x:${animal.x / 168}" ${barMove || performance.now() - barArrived > 2500 ? 'hidden' : ''}>` : ''}` : '<b aria-hidden="true">+</b>';
+  return `<div class="pbar">
     <div class="pbar-top">${cur ? `<div class="pbar-seg" role="group" aria-label="Show progress for">${[['today', 'Today'], ['week', 'This week']].map(([k, l]) =>
       `<button data-act="bar-mode" data-m="${k}" aria-pressed="${barMode === k}">${l}</button>`).join('')}</div>` : ''}<span class="pbar-n">${label}</span></div>
-    <div class="pbar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p)}" aria-label="${label}">
-      <i style="width:${p}%"></i><button type="button" class="critter" data-act="pet-open" style="--at:${p}%" title="Your ${petName().toLowerCase()} is ${says}. Tap to choose another" aria-label="Your ${petName().toLowerCase()} is ${says}. Choose another">${petCanvas(pet.kind, pet.ids[pet.kind], mood)}</button></div>
+    <div class="pbar-track ${animal ? '' : 'bare'}" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p)}" aria-label="${label}">
+      <i style="width:${at}%"></i><button type="button" class="critter ${animal ? '' : 'empty'}" data-act="pet-open" style="--at:${at}%" title="${escapeHtml(label2)}" aria-label="${escapeHtml(label2)}">${inside}</button></div>
   </div>`;
 }
 function planHtml() {
@@ -6687,8 +6779,8 @@ document.addEventListener('click', (e) => {
     case 'isl-pet': setIsland('pet', btn.dataset.v); break;
     case 'fd-tip-ok': try { localStorage.setItem('fdTipSeen', '1'); } catch {} render(); break;
     case 'pet-open': openPetSheet(); break;
-    case 'pet-kind': choosePet(btn.dataset.kind); break;
-    case 'pet-pick': choosePet(pet.kind, btn.dataset.id); break;
+    case 'pet-pick': choosePet(btn.dataset.id); break;
+    case 'pet-remove': petRemove(); break;
     case 'night': nightMode = btn.dataset.v; try { localStorage.setItem('night', nightMode); } catch {} applyNight(); btn.closest('.menu-night').outerHTML = nightRow(); break;
     case 'bar-mode': barMode = btn.dataset.m === 'week' ? 'week' : 'today'; try { localStorage.setItem('barMode', barMode); } catch {} render(); break;
     case 'five-day': openFiveDay(btn.dataset.day); break;
@@ -6919,6 +7011,12 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset && e.target.dataset.calLevel) { calSetLevel(e.target.dataset.calLevel, e.target.value); return; }
+  if (e.target.id === 'petFile') {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) file.text().then(petImport);
+    return;
+  }
   if (e.target.id === 'logoFile') {
     const file = e.target.files[0], f = e.target.closest('form');
     e.target.value = '';

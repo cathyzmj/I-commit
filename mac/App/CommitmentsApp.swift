@@ -39,7 +39,7 @@ struct CommitmentsApp: App {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     // With the desktop pet on, closing the window leaves the pet (and the app) running. Without it, closing
     // the window quits; the widget reopens it when clicked.
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !DeskPet.enabled }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { !(DeskPet.enabled && DeskPet.shared.hasPets) }
 }
 
 struct WebContainer: NSViewRepresentable {

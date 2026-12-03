@@ -7,10 +7,10 @@ A native Mac app around the web app plus a desktop widget.
 - **Widget** (`Widget/`): small / medium / large desktop widget with today's progress and what's left.
   Clicking it opens the app on Today. The app hands the widget its data through a shared app-group
   file whenever your data changes (no network, no key).
-- **Desktop pet** (`App/DeskPet.swift`): your pixel pet in a see-through window that floats over other apps.
+- **Desktop pet** (`App/DeskPet.swift`): your animal in a see-through window that floats over other apps.
   Drag it, double-click it to open the app, right-click for a menu; Pet menu (⇧⌘P) turns it off. A note shows
-  while Apple Music or Spotify plays (not music in a browser). It draws with the web app's `pets.js`. While
-  it's on, closing the window leaves the app running.
+  while Apple Music or Spotify plays (not music in a browser). The app ships with no pictures: load a pet file
+  from the progress bar in the app. While a pet is showing, closing the window leaves the app running.
 - **Shared** (`Shared/`): the widget summary model, used by both.
 
 ## Build
