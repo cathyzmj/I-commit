@@ -1728,9 +1728,9 @@ const isFiveName = (s) => /^five things$/i.test(String(s || '').trim());
 const isFiveTask = (t) => isFiveName(t.title);
 let fiveJump = false; // tapped Five things on This week: scroll to the card once Our Tree has drawn it
 // Five things is also a daily routine on This week. Writing them in Our Tree ticks it.
-function tickFiveRoutine(day) {
+function tickFiveRoutine(day, create = true) {
   const c = state.commitments.find((x) => !x.archived && x.freq === 'daily' && x.kind === 'task' && isFiveName(x.name));
-  const w = c && getWeek(weekOf(day), true), it = w && w.items[c.id];
+  const w = c && getWeek(weekOf(day), create), it = w && w.items[c.id];
   if (!it || it.ticks[dayIndexOf(day)]) return;
   it.ticks[dayIndexOf(day)] = true;
   save();
@@ -1802,6 +1802,30 @@ async function tickFiveFor(p, day) {
   const got = new Set(k.data.map((x) => x.task_id));
   if (myTasks(p).every((t) => got.has(t.id))) await sb.from('pact_days').upsert({ pact_id: p.id, user_id: sbUser.id, day, note: '', done_at: new Date().toISOString() });
 }
+// Catching up: writing the five things for an earlier day you missed. It fills in your log (and that day's
+// routine tick on This week), but it isn't counted for the tree and doesn't notify anyone.
+let catchDraft = null; // { key, things }
+function fiveCatchHtml(p, day) {
+  const key = `${p.id}:${day}`, values = catchDraft && catchDraft.key === key ? catchDraft.things : ['', '', '', '', ''];
+  return `<form data-form="five-catch" data-day="${day}" class="five-catch">
+    <p>Missed it? Catch up here. It won’t change the tree.</p>
+    <ol class="five-lines">${values.map((v, i) => `<li><b aria-hidden="true">${i + 1}</b><input name="t${i}" maxlength="140" value="${escapeHtml(v)}" aria-label="Thing ${i + 1} for ${fmtShort(day)}"></li>`).join('')}</ol>
+    <button class="btn full" type="submit">Save for ${fmtDay(parseISO(day), { day: 'numeric', month: 'short' })}</button>
+  </form>`;
+}
+async function saveFiveCatch(form) {
+  const p = buddyView, day = form.dataset.day;
+  if (!p || !p.five || !sbUser || !(day < fiveDay())) return;
+  const things = [...form.querySelectorAll('input')].map((i) => i.value.trim().slice(0, 140));
+  if (things.some((t) => !t)) { toast('Write all five first'); return; }
+  const { error } = await sb.from('pact_five').upsert({ pact_id: p.id, user_id: sbUser.id, day, things, updated_at: new Date().toISOString() }, { onConflict: 'pact_id,user_id,day' });
+  if (error) { toast(sbErr(error)); return; }
+  catchDraft = null;
+  document.activeElement.blur();
+  tickFiveRoutine(day, false); // only if that week is already on this device
+  toast(`Caught up on ${fmtShort(day)}. The tree stays as it was.`);
+  await refreshBuddy();
+}
 function goToFive() {
   const card = document.getElementById('fiveCard');
   if (!card) return;
@@ -1861,6 +1885,7 @@ function fiveCalendarHtml(p, others, h) {
   const rows = p.five.rows[sel] || {}, wrote = p.five.days.get(sel) || new Set();
   const list = (things) => `<ol>${things.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ol>`;
   const read = [p.members.find((m) => m.me), ...others].filter(Boolean).map((m) => `<h3>${m.me ? 'You' : escapeHtml(m.name)}</h3>${rows[m.id] ? list(rows[m.id])
+    : m.me && sel < fiveDay() && !wrote.has(m.id) ? fiveCatchHtml(p, sel)
     : `<p>${wrote.has(m.id) && !m.me ? 'Written. Save yours to read it.' : 'Nothing written.'}</p>`}`).join('');
   return `<section class="gd-card five-cal" data-section="Calendar">
       <div class="five-month">
@@ -6839,6 +6864,8 @@ function syncFormVisibility(form) {
 document.addEventListener('input', (e) => {
   const fiveForm = e.target.closest('form[data-form="five"]');
   if (fiveForm && buddyView) { fiveDraft = { key: `${buddyView.id}:${fiveDay()}`, things: [...fiveForm.querySelectorAll('input')].map((i) => i.value) }; return; }
+  const catchForm = e.target.closest('form[data-form="five-catch"]');
+  if (catchForm && buddyView) { catchDraft = { key: `${buddyView.id}:${catchForm.dataset.day}`, things: [...catchForm.querySelectorAll('input')].map((i) => i.value) }; return; }
   if (e.target.name === 'customColor') { pickCustomColor(e.target); return; }
   if ((e.target.name === 'starts' || e.target.name === 'ends') && e.target.form && e.target.form.dataset.form === 'project') {
     document.getElementById('projLength').textContent = projLengthLabel(e.target.form.starts.value, e.target.form.ends.value);
@@ -6891,6 +6918,7 @@ document.addEventListener('submit', (e) => {
   else if (form === 'buddy-create') createPact(e.target);
   else if (form === 'tree-task') treeAddTask(e.target);
   else if (form === 'five') saveFive(e.target);
+  else if (form === 'five-catch') saveFiveCatch(e.target);
   else if (form === 'focus-free') startFreeFocus(e.target, e.submitter);
   else if (form === 'project') saveProjectForm(e.target);
   else if (form === 'step') saveStep(e.target);
