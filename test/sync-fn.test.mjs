@@ -89,3 +89,12 @@ console.log('ALL SYNC FUNCTION TESTS PASSED');
   if (r.records['n:a']) throw new Error('new device could not delete a note');
   console.log('UNKNOWN-KIND DELETION GUARD PASSED');
 }
+
+// --- applications you add yourself are a record kind of their own
+{
+  const st = memoryStore(), K = 'z'.repeat(43);
+  await send(st, { since: 0, records: { 'a:my-1': { p: { id: 'my-1', company: 'Northwind' }, m: T } }, tombs: {} }, { key: K });
+  const joined = await send(st, { since: 0, join: true, records: {}, tombs: {} }, { key: K });
+  assert.equal(joined.body.records['a:my-1'].p.company, 'Northwind');
+  console.log('APPLICATION RECORDS PASSED');
+}

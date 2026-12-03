@@ -7,7 +7,7 @@ const root = path.resolve(path.dirname(decodeURIComponent(new URL(import.meta.ur
 const dist = path.join(root, 'dist');
 const PUBLIC = [
   'index.html', 'styles.css', 'app.js', 'splash.js', 'crayon.js', 'garden.js', 'garden3d.js', 'ics.js', 'sw.js', 'manifest.webmanifest',
-  'icons', 'vendor', 'privacy.html', 'terms.html', 'legal.css',
+  'icons', 'vendor', 'templates', 'privacy.html', 'terms.html', 'legal.css',
 ];
 
 fs.rmSync(dist, { recursive: true, force: true });
@@ -22,6 +22,8 @@ fs.writeFileSync(path.join(dist, '_headers'), [
   '  Cache-Control: no-cache',
   '/index.html',
   '  Cache-Control: no-cache',
+  '/templates/*',
+  '  Content-Disposition: attachment',
   '',
 ].join('\n'));
 console.log(`Built dist/ (${PUBLIC.length} items)`);

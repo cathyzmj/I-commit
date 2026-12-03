@@ -146,6 +146,7 @@ function defaultState() {
     calendars: { feeds: [] },
     sync: freshSync(),
     apps: { items: [], fetchedAt: null, error: null, setup: false },
+    myApps: [], // applications you typed in or imported
     trees: [], tests: [], notes: [], buddy: null, testRoutine: null, account: null,
   };
 }
@@ -206,7 +207,9 @@ function migrate(s) {
   const obj = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
   delete s.widget; // the old Scriptable widget's key
   const ap = obj(s.apps);
-  s.apps = { items: Array.isArray(ap.items) ? ap.items : [], fetchedAt: ap.fetchedAt || null, error: ap.error || null, setup: !!ap.setup };
+  s.apps = { items: Array.isArray(ap.items) ? ap.items : [], fetchedAt: ap.fetchedAt || null, error: ap.error || null, setup: !!ap.setup, notOwner: !!ap.notOwner };
+  const hadMyApps = Array.isArray(s.myApps);
+  s.myApps = (hadMyApps ? s.myApps : []).filter((a) => a && a.id).map(normaliseMyApp);
   const sy = obj(s.sync);
   s.sync = {
     ...freshSync(),
@@ -215,6 +218,8 @@ function migrate(s) {
     lastSync: sy.lastSync || null, lastError: sy.lastError || null,
   };
   if (!s.sync.enabled) s.sync = freshSync();
+  // An older version skipped records it didn't know, so read everything once more to get your applications.
+  else if (sy.refetch || (!hadMyApps && s.sync.version > 0)) s.sync.refetch = true;
   // knowledge trees and test results are no longer shown; keep what was saved, as it was
   s.trees = Array.isArray(s.trees) ? s.trees : [];
   s.tests = Array.isArray(s.tests) ? s.tests : [];
@@ -681,7 +686,7 @@ const GUEST_LOCK = 'icommit-guest'; // held by every open guest page, so a secon
 const GUEST_KEYS = ['guest', 'puzzles3', 'focusTimer', 'focusLog', 'fiveRoutine', 'acadCache', 'calWho', 'foldedProjCal', 'signinHint'];
 const flagged = (store, k) => { try { return window[store].getItem(k) === '1'; } catch { return false; } };
 const isGuest = () => flagged('localStorage', 'guest') && !state.account && !state.sync.enabled;
-const hasOwnData = (s) => !!(s.commitments.some((c) => !isFiveName(c.name)) || s.notes.length || s.trees.length || s.tests.length || s.calendars.feeds.length || s.buddy
+const hasOwnData = (s) => !!(s.commitments.some((c) => !isFiveName(c.name)) || s.notes.length || (s.myApps || []).length || s.trees.length || s.tests.length || s.calendars.feeds.length || s.buddy
   || Object.values(s.weeks).some((w) => Object.values(w.items).some(hasData)));
 // Nothing here yet and nobody chosen: ask whether to sign in or look around.
 const welcoming = () => !state.account && !state.sync.enabled && !flagged('localStorage', 'guest') && !hasOwnData(state);
@@ -733,7 +738,7 @@ function addGuestWork(g) {
       else if (to !== id) there.ticks = there.ticks.map((t, i) => t || it.ticks[i]);
     }
   }
-  for (const k of ['notes', 'trees', 'tests']) { const ids = new Set(state[k].map((x) => x.id)); state[k].push(...g[k].filter((x) => !ids.has(x.id))); }
+  for (const k of ['notes', 'trees', 'tests', 'myApps']) { const ids = new Set(state[k].map((x) => x.id)); state[k].push(...g[k].filter((x) => !ids.has(x.id))); }
   const urls = new Set(state.calendars.feeds.map((f) => f.url));
   state.calendars.feeds.push(...g.calendars.feeds.filter((f) => !urls.has(f.url)));
 }
@@ -1005,16 +1010,17 @@ const appsExpanded = new Set();         // sections showing everything (and fold
 
 const APP_INACTIVE = /^(not applicable|rejected|withdrawn|n\/a)$/i;
 const APP_IN_PROGRESS = /submitted|applied|online test|video|interview|assessment|final|\bot\b|\bvi\b/i;
+const APP_NOT_YET = /^(not (yet )?(applied|started|submitted)|to apply)/i;
 // done · open · upcoming · unknown (no opening date yet) · closed · inprogress · offer · inactive
 function appPhase(a, today = todayISO()) {
   const s = a.status || '';
   if (a.done) return 'done';
   if (APP_INACTIVE.test(s)) return 'inactive';
   if (/offer/i.test(s)) return 'offer';
-  if (APP_IN_PROGRESS.test(s)) return 'inprogress';
+  if (APP_IN_PROGRESS.test(s) && !APP_NOT_YET.test(s)) return 'inprogress';
   if (a.close && a.close < today) return 'closed';
-  if (!a.open) return 'unknown'; // only roles that have actually opened count as open
-  if (a.open > today) return 'upcoming';
+  if (!a.open && !isMine(a)) return 'unknown'; // a Notion role counts as open only once it has opened; one you added is yours to apply to
+  if (a.open && a.open > today) return 'upcoming';
   return 'open';
 }
 const daysUntil = (iso) => Math.round((parseISO(iso) - startOfToday()) / 864e5);
@@ -1027,16 +1033,17 @@ function relDay(iso) {
 }
 const fmtDayShort = (iso) => fmtDay(parseISO(iso), { day: 'numeric', month: 'short' });
 
-// Dated events for calendars: openings and deadlines you still care about.
-function appEvents() {
+// Dated events for calendars: openings and deadlines you still care about. `tracker` is the Career
+// calendar, which has no tasks on it and so shows next steps even when a follow-up task has them.
+function appEvents({ tracker = false } = {}) {
   const out = [];
-  for (const a of state.apps.items) {
+  for (const a of allApps()) {
     const phase = appPhase(a);
     if (phase === 'inactive' || phase === 'offer') continue;
     if (a.open && (phase === 'open' || phase === 'upcoming')) out.push({ date: a.open, kind: 'open', a });
     if (a.close && ['open', 'upcoming', 'unknown', 'closed'].includes(phase)) out.push({ date: a.close, kind: 'close', a });
     // A follow-up task on that day already shows it, so skip the extra "next step" chip.
-    if (a.next && phase === 'inprogress' && !followupsFor(a.id).some((c) => c.date === a.next)) out.push({ date: a.next, kind: 'next', a });
+    if (a.next && phase === 'inprogress' && (tracker || !followupsFor(a.id).some((c) => c.date === a.next))) out.push({ date: a.next, kind: 'next', a });
     if (a.assess && a.assess >= todayISO()) out.push({ date: a.assess, kind: 'assess', a }); // online test / video interview deadline from your email
   }
   return out;
@@ -1044,8 +1051,10 @@ function appEvents() {
 const APP_EVENT_LABEL = { open: 'opens', close: 'closes', next: 'next step due', assess: 'assessment due' };
 const APP_CHIP_LABEL = { open: 'opens', close: 'closes', next: 'due', assess: 'assessment' };
 
+let appsAskedAt = 0; // when the server last said the live Notion link isn't for this account
 async function refreshApps({ force = false } = {}) {
   if (!state || !state.sync.enabled || appsLoading) return;
+  if (!force && state.apps.notOwner && Date.now() - appsAskedAt < APPS_REFRESH_MS) return;
   if (!force && state.apps.fetchedAt && Date.now() - new Date(state.apps.fetchedAt) < APPS_REFRESH_MS && !state.apps.error) return;
   appsLoading = true;
   if (route.tab === 'apps') render();
@@ -1054,10 +1063,13 @@ async function refreshApps({ force = false } = {}) {
     const body = await res.json().catch(() => ({}));
     if (res.ok) {
       state.apps = { items: Array.isArray(body.apps) ? body.apps : [], fetchedAt: body.fetchedAt || new Date().toISOString(), error: null, setup: false };
+    } else if (body.notOwner) { // everyone but the owner adds or imports their applications
+      state.apps = { items: [], fetchedAt: null, error: null, setup: false, notOwner: true };
+      appsAskedAt = Date.now();
     } else {
       state.apps.error = body.error || `Couldn’t load applications (${res.status})`;
       state.apps.setup = !!body.setup;
-      if (body.notOwner) { state.apps.items = []; state.apps.fetchedAt = null; }
+      state.apps.notOwner = false;
     }
   } catch {
     state.apps.error = 'Offline. Showing the last copy from Notion.';
@@ -1074,7 +1086,7 @@ const appTodayBtn = (a) => (todayTaskFor(a.id)
   : `<button class="mini-btn" data-act="app-today" data-id="${a.id}" aria-pressed="false">+ Today</button>`);
 // Everything else you can do with an application.
 function openAppMore(id) {
-  const a = state.apps.items.find((x) => x.id === id);
+  const a = findApp(id);
   if (!a) return;
   const notion = a.notionUrl ? notionAppUrl(a.notionUrl) : '';
   openSheet(`<div class="sheet-head"><h3>${escapeHtml(a.company)}</h3><p class="muted">${escapeHtml(a.programme || '')}</p></div>
@@ -1082,6 +1094,7 @@ function openAppMore(id) {
       ${a.done ? '' : appPhase(a) === 'inprogress' ? appTodayBtn(a) : `<button class="btn" data-act="app-followup" data-id="${a.id}">Add a follow-up</button>`}
       <button class="btn" data-act="app-done" data-id="${a.id}">${a.done ? 'Not done after all' : 'Mark as done'}</button>
       ${notion ? `<a class="btn" href="${escapeHtml(notion)}" target="_blank" rel="noopener">Open in Notion</a>` : ''}
+      ${isMine(a) ? `<button class="btn" data-act="app-edit" data-id="${a.id}">Edit or delete</button>` : ''}
       <button class="btn" data-act="close">Close</button></div>`);
 }
 function appRowHtml(a) {
@@ -1177,23 +1190,21 @@ function appsSetupHtml() {
 function appsTabHtml() {
   const A = state.apps;
   const today = todayISO();
+  const live = state.sync.enabled && !!(A.fetchedAt || A.setup || A.error); // the owner's live Notion link
   const header = `
     <header class="top">
       ${topBar({
         left: '<span class="icon-spacer"></span>',
-        label: appsLoading ? 'Updating from Notion…' : A.fetchedAt ? `From Notion · updated ${ago(A.fetchedAt)}` : 'From Notion',
+        label: live && appsLoading ? 'Updating from Notion…' : live && A.fetchedAt ? `With Notion · updated ${ago(A.fetchedAt)}` : 'Your tracker',
         title: 'Applications',
-        right: '<button class="icon-btn" data-act="apps-refresh" aria-label="Refresh from Notion">↻</button>' + menuBtn,
+        right: (live ? '<button class="icon-btn" data-act="apps-refresh" aria-label="Refresh from Notion">↻</button>' : '') + menuBtn,
       })}
-    </header>`;
-  if (!state.sync.enabled) {
-    return header + `<section class="card empty"><p>Applications come from your Notion tracker and need sync turned on, so only your devices can read them.</p>
-      <a class="btn primary" href="#/sync">Set up sync</a></section>`;
-  }
-  const items = A.items;
-  const warn = A.error && !A.setup ? `<p class="small pad err">⚠️ ${escapeHtml(A.error)}</p>` : '';
-  if (!items.length) return header + (A.setup ? appsSetupHtml() : '') + (warn ? `<section class="card">${warn}</section>` : '') +
-    (!A.setup && !A.error && !appsLoading ? '<section class="card empty"><p>No applications found in Notion yet.</p></section>' : '');
+    </header>
+    <div class="btn-row apps-add"><button class="btn primary" data-act="app-new">+ Add application</button></div>`;
+  const items = allApps();
+  const warn = live && A.error && !A.setup ? `<section class="card"><p class="small pad err">⚠️ ${escapeHtml(A.error)}</p></section>` : '';
+  const top = header + (live && A.setup ? appsSetupHtml() : '') + warn + appsMonthHtml(appEvents({ tracker: true }));
+  if (!items.length) return top + '<section class="card empty"><p>No applications yet. Add your first one, or bring in your Notion tracker below.</p></section>' + appsNotionHtml(true);
 
   const withPhase = items.map((a) => ({ a, phase: appPhase(a, today) }));
   const by = (key) => (x, y) => (x.a[key] || '9999').localeCompare(y.a[key] || '9999');
@@ -1213,13 +1224,176 @@ function appsTabHtml() {
     ${grid(title, list)}</section>` : '');
   const fold = (title, list) => (list.length ? `<details class="card fold apps-list" ${appsExpanded.has(`open:${title}`) ? 'open' : ''} data-fold="${title}">
     <summary>${title} (${list.length})</summary>${grid(title, list)}</details>` : '');
-  return header + (warn ? `<section class="card">${warn}</section>` : '') +
-    appsMonthHtml(appEvents()) +
+  return top +
     section('Closing soon', closingSoon, 'next 2 weeks') +
     section('In progress', progress) +
     section('Open now', openNow) +
     section('Opening soon', upcoming) +
-    fold('No opening date yet', unknown) + fold('Done', finished) + fold('Closed or not applying', rest);
+    fold('No opening date yet', unknown) + fold('Done', finished) + fold('Closed or not applying', rest) + appsNotionHtml(false);
+}
+
+// ---------- Applications you add yourself ----------
+// Typed in, or imported from a Notion CSV. Kept with the rest of your data (state.myApps, synced as
+// "a:<id>" records). Rows read live from the owner's Notion stay in state.apps.
+const isMine = (a) => String(a.id || '').startsWith('my-');
+const allApps = () => state.myApps.concat(state.apps.items);
+const findApp = (id) => allApps().find((a) => a.id === id);
+function normaliseMyApp(a) {
+  const text = (v) => String(v || '').trim().slice(0, 200);
+  const date = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : null);
+  const list = (v) => (Array.isArray(v) ? v.map(text).filter(Boolean).slice(0, 25) : []);
+  return {
+    id: String(a.id), company: text(a.company) || 'Untitled', programme: text(a.programme), status: text(a.status),
+    sector: text(a.sector), rolling: text(a.rolling), materials: list(a.materials), materialsDone: list(a.materialsDone),
+    done: !!a.done, url: cleanUrl(a.url), assessUrl: cleanUrl(a.assessUrl),
+    open: date(a.open), close: date(a.close), next: date(a.next), assess: date(a.assess),
+  };
+}
+const APP_STATUSES = ['Applied', 'Online test', 'Video interview', 'Interview', 'Assessment centre', 'Offer', 'Rejected', 'Withdrawn'];
+function openAppForm(id) {
+  const a = id ? state.myApps.find((x) => x.id === id) : null;
+  if (id && !a) return;
+  const v = a || {};
+  const statuses = ['', ...APP_STATUSES, ...(v.status && !APP_STATUSES.includes(v.status) ? [v.status] : [])];
+  const text = (name, label, extra = '') => `<label class="f">${label}<input name="${name}" maxlength="200" value="${escapeHtml(v[name] || '')}" ${extra}></label>`;
+  const date = (name, label) => `<label class="f">${label}<input type="date" name="${name}" value="${v[name] || ''}"></label>`;
+  openSheet(`<div class="sheet-head"><h3>${a ? 'Edit application' : 'Add an application'}</h3></div>
+    <form class="form flat" data-form="myapp" data-id="${a ? a.id : ''}">
+      ${text('company', 'Company', 'required placeholder="e.g. Northwind"')}
+      ${text('programme', 'Role or programme (optional)', 'placeholder="e.g. Summer analyst"')}
+      <label class="f">Status<select name="status">${statuses.map((x) => `<option value="${escapeHtml(x)}" ${(v.status || '') === x ? 'selected' : ''}>${escapeHtml(x || 'Not applied yet')}</option>`).join('')}</select></label>
+      <div class="f2">${date('open', 'Opens')}${date('close', 'Deadline')}</div>
+      <div class="f2">${date('next', 'Next step')}${date('assess', 'Assessment due')}</div>
+      ${text('url', 'Apply link (optional)', 'inputmode="url" autocapitalize="off" autocorrect="off" placeholder="https://…"')}
+      ${text('sector', 'Sector (optional)')}
+      <label class="f">Materials to prepare (optional)<input name="materials" maxlength="500" value="${escapeHtml((v.materials || []).join(', '))}" placeholder="CV, Cover letter"></label>
+      <label class="toggle-row"><input type="checkbox" name="rolling" ${/^yes$/i.test(v.rolling || '') ? 'checked' : ''}><span>Rolling<small>Places go as people apply, so apply early.</small></span></label>
+      <button class="btn primary" type="submit">${a ? 'Save' : 'Add'}</button>
+      ${a ? `<button class="btn warn" type="button" data-act="app-delete" data-id="${a.id}">Delete</button>` : ''}
+    </form>`);
+}
+const commaList = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
+function saveMyApp(form) {
+  const f = new FormData(form), get = (k) => String(f.get(k) || '').trim();
+  const old = form.dataset.id ? state.myApps.find((x) => x.id === form.dataset.id) : null;
+  if (!get('company')) { toast('Add the company name'); return; }
+  if (get('url') && !cleanUrl(get('url'))) { toast('That link doesn’t look right'); return; }
+  const fields = Object.fromEntries(['company', 'programme', 'status', 'sector', 'url', 'open', 'close', 'next', 'assess'].map((k) => [k, get(k)]));
+  const next = normaliseMyApp({
+    ...(old || { id: `my-${uid()}` }), ...fields, materials: commaList(get('materials')),
+    rolling: f.get('rolling') === 'on' ? 'Yes' : '',
+  });
+  if (old) state.myApps[state.myApps.indexOf(old)] = next; else state.myApps.push(next);
+  save();
+  closeSheet();
+  render();
+  toast(old ? 'Saved' : `Added ${next.company}`);
+}
+function deleteMyApp(id) {
+  const a = state.myApps.find((x) => x.id === id);
+  if (!a || !confirm(`Delete “${a.company}”? Tasks you made from it stay.`)) return;
+  state.myApps = state.myApps.filter((x) => x !== a);
+  save();
+  closeSheet();
+  render();
+  toast('Deleted');
+}
+
+// The Notion template, and reading it (or any export of it) back in.
+function parseCsv(text) {
+  const rows = [], s = String(text).replace(/^﻿/, '');
+  let row = [], cell = '', quoted = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (quoted) {
+      if (ch !== '"') cell += ch;
+      else if (s[i + 1] === '"') { cell += '"'; i++; } else quoted = false;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') { row.push(cell); cell = ''; }
+    else if (ch === '\n' || ch === '\r') { if (ch === '\r' && s[i + 1] === '\n') i++; row.push(cell); rows.push(row); row = []; cell = ''; }
+    else cell += ch;
+  }
+  if (cell || row.length) { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c.trim()));
+}
+// Dates as Notion writes them: 2026-12-03, December 3, 2026, 3 Dec 2026, 03/12/2026 (day first). Ranges keep the start.
+function csvDate(value) {
+  const t = String(value || '').split('→')[0].trim();
+  const month = (name) => ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(name.slice(0, 3).toLowerCase()) + 1;
+  let x, y, m, d;
+  if ((x = t.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/))) [, y, m, d] = x;
+  else if ((x = t.match(/^([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})/))) [y, m, d] = [x[3], month(x[1]), x[2]];
+  else if ((x = t.match(/^(\d{1,2}) ([A-Za-z]{3,9})\.?,? (\d{4})/))) [y, m, d] = [x[3], month(x[2]), x[1]];
+  else if ((x = t.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/))) { [, d, m, y] = x; if (Number(m) > 12) [d, m] = [m, d]; }
+  else return null;
+  const real = new Date(Date.UTC(+y, +m - 1, +d));
+  return +m >= 1 && real.getUTCMonth() === +m - 1 ? `${y}-${pad(+m)}-${pad(+d)}` : null;
+}
+// Rows of a CSV as applications. Columns are found by name; empty cells are left out.
+function csvToApps(text) {
+  const rows = parseCsv(text);
+  if (rows.length < 2) return [];
+  const head = rows[0].map((h) => h.trim()), used = new Set();
+  const col = (re, not) => {
+    const i = head.findIndex((h, j) => !used.has(j) && re.test(h) && !(not && not.test(h)));
+    if (i >= 0) used.add(i);
+    return i;
+  };
+  const named = col(/^(company|name|employer|firm)$/i), company = named >= 0 ? named : 0;
+  used.add(company);
+  const yes = (v) => /^(yes|true|checked|x|1|✓|✅)$/i.test(v);
+  const columns = [ // narrower names first, so "Materials done" isn't read as "Done"
+    ['materialsDone', col(/materials? done/i), commaList], ['materials', col(/^materials?$/i), commaList],
+    ['done', col(/^(done|completed?|finished)$/i), yes], ['assessUrl', col(/assess.*(link|url)/i)], ['assess', col(/assess/i), csvDate],
+    ['programme', col(/programme|program|role|position/i)], ['status', col(/status|stage/i)], ['sector', col(/sector|track|industry/i)],
+    ['rolling', col(/rolling/i)], ['url', col(/^(url|link|apply( link)?|application link)$/i)], ['open', col(/open/i), csvDate],
+    ['close', col(/clos|deadline/i, /next/i), csvDate], ['next', col(/next|ddl/i), csvDate],
+  ].filter(([, i]) => i >= 0);
+  if (named < 0 && !columns.length) return [];
+  return rows.slice(1, 501).map((r) => {
+    const out = { company: String(r[company] || '').trim() };
+    for (const [key, i, read] of columns) {
+      const raw = String(r[i] || '').trim(), v = raw && (read ? read(raw) : raw);
+      if (v && !(Array.isArray(v) && !v.length)) out[key] = v;
+    }
+    return out;
+  }).filter((a) => a.company && !/\(delete me\)/i.test(a.company));
+}
+// The same company and role is updated, not added twice. Empty cells don't erase what you have here.
+function importApps(rows) {
+  const key = (a) => `${a.company}|${a.programme || ''}`.toLowerCase();
+  const notion = new Set(state.apps.items.map(key)), n = { added: 0, updated: 0 };
+  for (const r of rows) {
+    if (notion.has(key(r))) continue;
+    const i = state.myApps.findIndex((a) => key(a) === key(r));
+    const next = normaliseMyApp({ ...(i >= 0 ? state.myApps[i] : { id: `my-${uid()}` }), ...r });
+    if (i < 0) { state.myApps.push(next); n.added++; }
+    else if (stableStringify(next) !== stableStringify(state.myApps[i])) { state.myApps[i] = next; n.updated++; }
+  }
+  return n;
+}
+async function importAppsFile(file) {
+  if (/\.zip$/i.test(file.name)) { toast('Unzip Notion’s export first, then pick the .csv inside'); return; }
+  if (file.size > 1e6) { toast('That file is too big for a tracker (over 1 MB)'); return; }
+  const text = await file.text(), rows = csvToApps(text);
+  if (!rows.length) { toast(/\(delete me\)/i.test(text) ? 'Only the example rows are in that file. Add your own roles first.' : 'No applications found. Use the template’s column names, e.g. Company.'); return; }
+  const { added, updated } = importApps(rows);
+  save();
+  render();
+  toast(added || updated ? `Imported: ${added} new, ${updated} updated` : 'Nothing new in that file');
+}
+function appsNotionHtml(empty) {
+  // The iPhone app can't save a file itself, so it opens the template in Safari.
+  const link = /ICommitApp/.test(navigator.userAgent) ? 'target="_blank" rel="noopener"' : 'download';
+  return `<details class="card fold howto" data-fold="Notion template" ${empty || appsExpanded.has('open:Notion template') ? 'open' : ''}>
+    <summary>Track in Notion (free template)</summary>
+    <ol>
+      <li>Download the template.<br><a class="btn" href="templates/notion-applications.csv" ${link}>Download template (.csv)</a></li>
+      <li>In Notion, choose <b>Import → CSV</b> and pick the file. Set the column types: dates → <b>Date</b>; My Status, Sector and Rolling → <b>Select</b>; Materials and Materials done → <b>Multi-select</b>; Done → <b>Checkbox</b>.</li>
+      <li>To see your tracker here: in Notion, <b>••• → Export → Markdown & CSV</b>, unzip it, then pick the .csv.<br><label class="btn">Import from CSV<input type="file" id="appsFile" accept=".csv,text/csv" hidden></label></li>
+    </ol>
+    <p class="help">It’s a copy: after changes in Notion, export and import again. The same company and role is updated, not added twice.</p>
+  </details>`;
 }
 
 // ---------- Application follow-ups (OT, HV, interviews…) ----------
@@ -1247,7 +1421,7 @@ function onceDone(c) {
 }
 
 function openFollowupSheet(appId) {
-  const a = state.apps.items.find((x) => x.id === appId);
+  const a = findApp(appId);
   if (!a) return;
   openSheet(`
     <div class="sheet-head"><h3>Follow-up · ${escapeHtml(a.company)}</h3>
@@ -1263,14 +1437,14 @@ function openFollowupSheet(appId) {
       </div>
       <label class="f">Test / interview link (optional)<input name="url" inputmode="url" autocapitalize="off" autocorrect="off" placeholder="HireVue invite, test portal, Zoom…"></label>
       <label class="toggle-row"><input type="checkbox" name="notion" checked>
-        <span>Update Notion<small>Set Next ddl to this date, and the status where it matches (e.g. HV → Video interview).</small></span></label>
+        <span>${isMine(a) ? 'Update the application' : 'Update Notion'}<small>Set ${isMine(a) ? 'its next step' : 'Next ddl'} to this date, and the status where it matches (e.g. HV → Video interview).</small></span></label>
       <button class="btn primary" type="submit">Add follow-up</button>
     </form>`, { followup: appId });
 }
 
 function saveFollowup(form) {
   const f = new FormData(form);
-  const a = state.apps.items.find((x) => x.id === form.dataset.app);
+  const a = findApp(form.dataset.app);
   if (!a) return;
   const [abbr, stageName, hours, notionStatus] = stageInfo(f.get('stage'));
   const label = abbr === 'Other' ? (String(f.get('label') || '').trim() || 'Follow-up') : abbr;
@@ -1310,7 +1484,7 @@ function toggleAppToday(appId) {
   toast(`Removed “${task.name}” from today`);
 }
 function addAppToToday(appId) {
-  const a = state.apps.items.find((x) => x.id === appId);
+  const a = findApp(appId);
   if (!a || todayTaskFor(appId)) return;
   const left = (a.materials || []).filter((m) => !(a.materialsDone || []).includes(m));
   const notes = [a.programme, left.length ? `Still to do: ${left.join(', ')}` : '', a.close ? `Closes ${fmtDayShort(a.close)} (${relDay(a.close)})` : '']
@@ -1329,8 +1503,9 @@ function addAppToToday(appId) {
 // Notion refuses. Changes to one application are sent one after another so they arrive in order.
 const appQueues = {};
 function updateApp(id, change) {
-  const a = state.apps.items.find((x) => x.id === id);
+  const a = findApp(id);
   if (!a) return;
+  if (isMine(a)) { Object.assign(a, change); save(); render(); return; }
   const before = { done: !!a.done, materialsDone: [...(a.materialsDone || [])] };
   Object.assign(a, change);
   render();
@@ -2986,7 +3161,7 @@ function applicationsCardHtml() {
     if (!groups.has(c.appRef)) groups.set(c.appRef, []);
     groups.get(c.appRef).push(c);
   }
-  const companyOf = (id, list) => (state.apps.items.find((a) => a.id === id) || {}).company || list[0].name.split(' · ')[0].replace(/^Apply: /, '');
+  const companyOf = (id, list) => (findApp(id) || {}).company || list[0].name.split(' · ')[0].replace(/^Apply: /, '');
   return `<section class="card">
     <div class="card-head"><h2>Applications</h2><a class="txt-btn" href="#/apps">All roles ›</a></div>
     ${[...groups].map(([id, list]) => `<div class="sec">${escapeHtml(companyOf(id, list))}</div>
@@ -3161,7 +3336,7 @@ const PROGRESS_FIELDS = ['ticks', 'counts', 'mins', 'count', 'done'];
 const FEED_FIELDS = ['id', 'name', 'url', 'section', 'decisions', 'skipped', 'ask', 'allSchedule', 'color'];
 // Calendar colours (the theme's light blue, salmon, gold and light green, plus a few more).
 const CAL_COLORS = ['#add8e6', '#fa8072', '#ffd700', '#90ee90', '#c7b8f5', '#f7a8c8', '#9fe3d6', '#c9c9c9'];
-const RECORD_ORDER = { c: 0, f: 1, ws: 2, wp: 3, t: 4, x: 5, b: 6, n: 7 };
+const RECORD_ORDER = { c: 0, f: 1, ws: 2, wp: 3, t: 4, x: 5, b: 6, n: 7, a: 8 };
 let recordHashes = null; // record key -> JSON of the record as last stamped or received
 let syncTimer = null;
 let syncInFlight = null;
@@ -3199,6 +3374,7 @@ function recordPayloads() {
   for (const t of state.trees) out.set(`t:${t.id}`, t);
   for (const x of state.tests) out.set(`x:${x.id}`, x);
   for (const n of state.notes) out.set(`n:${n.id}`, n);
+  for (const a of state.myApps) out.set(`a:${a.id}`, a);
   if (state.buddy) out.set('b:pact', state.buddy);
   return out;
 }
@@ -3209,6 +3385,7 @@ function payloadFor(k) {
   if (type === 't') return state.trees.find((x) => x.id === a);
   if (type === 'x') return state.tests.find((x) => x.id === a);
   if (type === 'n') return state.notes.find((x) => x.id === a);
+  if (type === 'a') return state.myApps.find((x) => x.id === a);
   if (type === 'b') return state.buddy || undefined;
   const it = state.weeks[a] && state.weeks[a].items[b];
   if (!it) return undefined;
@@ -3260,9 +3437,9 @@ function applyRecord(k, p) {
     const c = normaliseCommitment(p);
     const i = state.commitments.findIndex((x) => x.id === c.id);
     if (i >= 0) state.commitments[i] = c; else state.commitments.push(c);
-  } else if (type === 't' || type === 'x' || type === 'n') {
-    const list = type === 't' ? state.trees : type === 'x' ? state.tests : state.notes;
-    const v = type === 'n' ? normaliseNote(p) : p; // tree and test records are only kept
+  } else if (type === 't' || type === 'x' || type === 'n' || type === 'a') {
+    const list = type === 't' ? state.trees : type === 'x' ? state.tests : type === 'a' ? state.myApps : state.notes;
+    const v = type === 'n' ? normaliseNote(p) : type === 'a' ? normaliseMyApp(p) : p; // tree and test records are only kept
     const i = list.findIndex((x) => x.id === v.id);
     if (i >= 0) list[i] = v; else list.push(v);
   } else if (type === 'b') {
@@ -3290,6 +3467,7 @@ function removeRecord(k) {
   else if (type === 't') state.trees = state.trees.filter((x) => x.id !== a);
   else if (type === 'x') state.tests = state.tests.filter((x) => x.id !== a);
   else if (type === 'n') state.notes = state.notes.filter((x) => x.id !== a);
+  else if (type === 'a') state.myApps = state.myApps.filter((x) => x.id !== a);
   else if (type === 'b') state.buddy = null;
   else if (state.weeks[a]) delete state.weeks[a].items[b];
 }
@@ -3368,6 +3546,7 @@ async function syncNow({ join = false } = {}) {
     for (const [k, t] of Object.entries(tombs)) if (S.tombs[k] === t) delete S.tombs[k];
     const applied = applyRemote(body);
     S.version = body.version;
+    if (S.refetch) { delete S.refetch; if (!body.full) { S.version = 0; syncAgain = true; } } // the next round reads everything
     S.lastSync = new Date().toISOString();
     S.lastError = null;
     return applied;
@@ -3414,14 +3593,15 @@ async function joinSync(form) {
 }
 // Replaces this device's data with the synced data behind `key` (from the sync form or a passkey sign-in).
 async function joinWithKey(key, { done = 'Synced with your other device', ask = true } = {}) {
-  const hasProgress = Object.values(state.weeks).some((w) => Object.values(w.items).some(hasData)) || state.notes.length || state.tests.length || state.trees.length;
+  const hasProgress = Object.values(state.weeks).some((w) => Object.values(w.items).some(hasData)) || state.notes.length || state.tests.length || state.trees.length || state.myApps.length;
   if (ask && hasProgress && !confirm('Replace everything on this device with your synced data?')) return;
   const before = JSON.parse(JSON.stringify(state));
   state.commitments = [];
   state.weeks = {};
   state.calendars.feeds = [];
-  state.trees = []; state.tests = []; state.notes = []; state.buddy = null; buddyView = null;
+  state.trees = []; state.tests = []; state.notes = []; state.myApps = []; state.buddy = null; buddyView = null;
   state.apps = { items: [], fetchedAt: null, error: null, setup: false };
+  appsAskedAt = 0;
   state.sync = { ...freshSync(), enabled: true, key };
   recordHashes = new Map();
   toast('Joining…');
@@ -3862,7 +4042,7 @@ function calendarCopy() {
       }
     }
   }
-  if (state.apps.fetchedAt) {
+  if (state.apps.fetchedAt || state.apps.notOwner) { // the owner's rows must have loaded, or the link would lose them
     sources.push('app');
     for (const e of appEvents()) {
       if (e.date < from) continue;
@@ -6988,14 +7168,17 @@ document.addEventListener('click', (e) => {
     case 'acad-more': openItemMore(+btn.dataset.course, +btn.dataset.id, !!btn.dataset.week); break;
     case 'app-today': closeSheet(); toggleAppToday(btn.dataset.id); break;
     case 'app-followup': openFollowupSheet(btn.dataset.id); break;
+    case 'app-new': openAppForm(); break;
+    case 'app-edit': openAppForm(btn.dataset.id); break;
+    case 'app-delete': deleteMyApp(btn.dataset.id); break;
     case 'app-done': {
       closeSheet();
-      const a = state.apps.items.find((x) => x.id === btn.dataset.id);
+      const a = findApp(btn.dataset.id);
       if (a) { updateApp(a.id, { done: !a.done }); toast(a.done ? `${a.company}: done ✓` : `${a.company}: not done`); }
       break;
     }
     case 'app-mat': {
-      const a = state.apps.items.find((x) => x.id === btn.dataset.id);
+      const a = findApp(btn.dataset.id);
       if (!a) break;
       const set = new Set(a.materialsDone || []);
       if (set.has(btn.dataset.m)) set.delete(btn.dataset.m); else set.add(btn.dataset.m);
@@ -7140,6 +7323,12 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.dataset && e.target.dataset.calLevel) { calSetLevel(e.target.dataset.calLevel, e.target.value); return; }
+  if (e.target.id === 'appsFile') {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) importAppsFile(file);
+    return;
+  }
   if (e.target.id === 'petFile') {
     const file = e.target.files[0];
     e.target.value = '';
@@ -7183,6 +7372,7 @@ document.addEventListener('submit', (e) => {
   else if (form === 'review') submitReview(e.target);
   else if (form === 'sync-join') joinSync(e.target);
   else if (form === 'followup') saveFollowup(e.target);
+  else if (form === 'myapp') saveMyApp(e.target);
   else if (form === 'buddy-create') createPact(e.target);
   else if (form === 'tree-task') treeAddTask(e.target);
   else if (form === 'five') saveFive(e.target);

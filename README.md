@@ -12,8 +12,9 @@ browser, and as a native Mac app with a desktop widget.
 - **Calendar import:** paste any iCal (.ics) link (Google, Outlook, iCloud, school timetables).
   Repeating events become *schedule* (shown, not counted as to-dos); one-offs become *tasks*. Mark a
   calendar as "my timetable" to treat all its events as schedule.
-- **Applications:** reads an application tracker database from Notion (read-only) and shows openings,
-  deadlines and next steps on a month calendar, with apply links.
+- **Applications:** openings, deadlines and next steps on a month calendar, with apply links. Add roles
+  by hand, or download the Notion template (`templates/notion-applications.csv`) and import your tracker
+  as a CSV. The owner of the deployment can also read their Notion database live.
 - **Reminders:** the iPhone and Mac apps notify you before timed tasks and meetings, the day before
   application deadlines, in the evening for routines not yet ticked, and with a morning briefing.
 - **Calendar link:** timed one-offs, project meetings and application dates as a private calendar link
@@ -43,7 +44,7 @@ npx wrangler d1 create commitments          # put the id in wrangler.toml
 npx wrangler d1 execute commitments --remote --file server/schema.sql
 npm run deploy
 ```
-Optional Notion applications tab: create a read-only Notion integration, share your database with it, then
+Optional live Notion link for the Applications tab (one person, named in `APPS_OWNER_EMAIL`): create a read-only Notion integration, share your database with it, then
 ```bash
 npx wrangler secret put NOTION_TOKEN
 npx wrangler secret put NOTION_APPS_DATABASE   # the database link or ID

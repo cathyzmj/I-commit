@@ -343,7 +343,8 @@ a.btn.primary { color: var(--fill-ink); }
 /* ---------- Widget page ---------- */
 .menu a.btn { justify-content: flex-start; }
 .howto ol li { margin-bottom: 6px; }
-.howto ol .btn { margin: 2px 0; }
+.howto ol .btn { display: inline-block; margin: 8px 0 2px; }
+.apps-add .btn { max-width: 420px; margin: 0 auto; }
 textarea.code { width: 100%; font: 12px/1.4 ui-monospace, Menlo, monospace; min-height: 160px; margin-top: 8px; }
 
 /* ---------- Sync page ---------- */

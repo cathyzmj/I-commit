@@ -10,6 +10,7 @@ import { handle as loginHandle } from '../server/login.mjs';
 import { handle as feedHandle } from '../server/feed.mjs';
 import { handleDelete as deleteAccount } from '../server/account.mjs';
 import { handle as petsHandle } from '../server/pets.mjs';
+import { handle as appsHandle } from '../server/apps.mjs';
 import { memoryStore } from './sync-fn-store.mjs';
 
 const root = path.resolve(path.dirname(decodeURIComponent(new URL(import.meta.url).pathname)), '..');
@@ -24,7 +25,7 @@ const devGoogle = async (url, opts) => {
 };
 const loginEnv = { GOOGLE_CLIENT_ID: 'dev-client.apps.googleusercontent.com', GOOGLE_CLIENT_SECRET: 'dev', DEV_AUTH_URL: '/api/login/dev' };
 const feedStore = memoryStore(), moodleStore = memoryStore(), petStore = memoryStore();
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.ics': 'text/calendar' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.ics': 'text/calendar', '.csv': 'text/csv' };
 
 async function toRequest(req) {
   const chunks = [];
@@ -41,6 +42,7 @@ http.createServer(async (req, res) => {
     else if (url.pathname === '/api/login/dev') {
       response = new Response(`<form action="/api/login/callback"><input type="hidden" name="state" value="${url.searchParams.get('state')}"><p>Pretend Google sign-in</p><input name="code" value="cathy@example.com"><button>Continue</button></form>`, { headers: { 'content-type': 'text/html' } });
     } else if (url.pathname === '/api/account') response = await deleteAccount(await toRequest(req), { loginStore, syncStore, feedStore, moodleStore, petStore });
+    else if (url.pathname === '/api/apps') response = await appsHandle(await toRequest(req), { syncStore, loginStore, env: { APPS_OWNER_EMAIL: 'owner@example.com' } });
     else if (url.pathname === '/api/pets') response = await petsHandle(await toRequest(req), { store: petStore, loginStore });
     else if (url.pathname.startsWith('/api/feed')) response = await feedHandle(await toRequest(req), { store: feedStore, loginStore });
     else if (url.pathname.startsWith('/api/login')) response = await loginHandle(await toRequest(req), { store: loginStore, syncStore, env: loginEnv, fetchImpl: devGoogle });
