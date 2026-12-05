@@ -522,6 +522,7 @@ function render() {
     applyNight();
     return;
   }
+  puzTakeBack();
   if (puzShown()) puzSettle();
   let html;
   if (route.page === 'sync') html = syncPageHtml();
@@ -1654,12 +1655,15 @@ async function sbSignIn(idToken, { provider = 'google', nonce } = {}) {
   sbUser = data.user;
   return true;
 }
-async function sbSignOut() {
+async function sbSignOut({ deleted = false, email = '' } = {}) {
+  puzLeaving = true;
+  await puzLeave((sbUser && sbUser.email) || email, deleted); // resets the jigsaw now, saves it while still signed in
   if (sb && sbUser && pushDevice) { try { await sb.rpc('push_unregister', { p_token: pushDevice.token }); } catch { /* offline */ } }
   try { localStorage.removeItem('pushSaved'); } catch {}
   if (sb) { try { await sb.auth.signOut(); } catch { /* offline */ } }
   sbUser = null; myProfile = null; buddyView = null; myInvites = []; calPeople = []; sharedCache.clear(); unsubscribeBuddy();
   projects = null; projectsError = null; projBoards.clear(); acadReset();
+  puzLeaving = false;
 }
 const sbErr = (error) => (error && error.message ? error.message.replace(/^.*?exception:\s*/i, '') : 'Something went wrong.');
 
@@ -3785,7 +3789,16 @@ async function pollGoogle() {
 }
 async function finishSignIn(r) {
   const account = { email: r.email, name: r.name || '', provider: r.provider }, guest = isGuest();
-  await sbSignIn(r.idToken, { provider: r.provider, nonce: r.nonce });
+  const switching = !!state.account && state.account.email.toLowerCase() !== String(r.email).toLowerCase();
+  if (switching) { // another account takes over without a sign-out first: it gets its own jigsaw
+    puzLeaving = true; // no loading or saving until the new account is the one signed in
+    await puzLeave((sbUser && sbUser.email) || state.account.email, false);
+  }
+  const signedIn = await sbSignIn(r.idToken, { provider: r.provider, nonce: r.nonce });
+  if (switching) {
+    if (!signedIn) await sbSignOut(); // don't stay on the last account's database sign-in
+    puzLeaving = false;
+  }
   if (state.sync.enabled && r.syncKey === state.sync.key) {
     state.account = account; save(); render(); toast(`Signed in as ${r.email}`);
   } else if (r.fresh) {
@@ -3807,10 +3820,10 @@ function signOut() {
   toast('Signed out');
 }
 // Forgets the account and its data on this device (signing out, or after deleting the account).
-function clearAccountHere() {
+function clearAccountHere({ deleted = false } = {}) {
   stopGoogleWait();
   appleWait = null;
-  sbSignOut();
+  sbSignOut({ deleted, email: state.account && state.account.email });
   feedInfo = null; outboundAsked = false; lastFeedSig = '';
   state = defaultState();
   recordHashes = null;
@@ -3842,7 +3855,7 @@ async function deleteAccount() {
     const res = await fetch('/api/account', { method: 'DELETE', headers: { authorization: `Bearer ${state.sync.key}` }, cache: 'no-store' });
     const data = await res.json().catch(() => ({}));
     if (!res.ok && !data.gone) { toast(data.error || 'Couldn’t delete your account. Try again.'); return; } // gone: deleted already, from another device
-    clearAccountHere();
+    clearAccountHere({ deleted: true });
     toast('Your account and its data are deleted');
   } catch { toast('Couldn’t reach the server. Try again when online.'); }
   finally { deleting = false; render(); }
@@ -6312,7 +6325,7 @@ function weekFocusMin(w) { return w ? Object.values(w.items).reduce((n, it) => n
 //   a routine ticked on a day = 10, a one-off task (or appointment) done = 5,
 //   a project marked complete = 30, or 10 per week of its length when that is more.
 // Pieces earned are read from your ticks, counted from the day you started. Whatever has earned pieces is
-// remembered (puz.got) and stays earned, so the jigsaw can never end up owing pieces.
+// remembered (puz.got). Cancelling the tick takes them back; deleting the thing doesn't.
 // Each finished jigsaw goes to the Archive and the next picture comes from the active series: a list of things
 // you asked for (e.g. "top 10 highest mountains"), each with a photo found on Wikimedia Commons. While you
 // solve it the picture's name and source stay hidden; they show once it is in the archive.
@@ -6385,24 +6398,68 @@ const puzDb = {
 };
 const puzCloudErr = (e) => { if (/does not exist|schema cache/i.test((e && e.message) || '')) puzCloudOff = true; };
 const puzStore = () => { try { localStorage.setItem('puzzles3', JSON.stringify(puz)); } catch {} };
+let puzDirty = false, puzLeaving = false, puzGen = 0; // unsaved changes; signing out; which account's jigsaw this is
+const puzWas = new Set(); // what has been seen done since the page opened, to notice a tick being cancelled
+function puzPush() {
+  const p = puz, rev = p.rev;
+  return puzDb.save().then(() => { if (puz === p && p.rev === rev) puzDirty = false; });
+}
 function puzSave() {
   puz.rev = (puz.rev || 0) + 1;
+  puzDirty = true;
   puzStore();
-  if (sbUser && sb && !puzCloudOff) { clearTimeout(puzTimer); puzTimer = setTimeout(() => puzDb.save().catch(puzCloudErr), 800); }
+  if (!sbUser || !sb || puzCloudOff || puzLeaving) return;
+  if (!puzCloudDone) { puzLoadCloud(); return; } // never write over the account's copy before reading it
+  clearTimeout(puzTimer); puzTimer = setTimeout(() => puzPush().catch(puzCloudErr), 800);
+}
+// A jigsaw the cloud doesn't surely have is set aside on this device at sign-out, under its owner's email.
+function puzAway(email, copy) { // pass a copy to keep it, null to forget it; returns what was there
+  try {
+    const all = JSON.parse(localStorage.getItem('puzzlesAway') || '{}'), k = String(email || '').toLowerCase(), had = all[k] || null;
+    if (!k) return null;
+    if (copy) all[k] = copy; else delete all[k];
+    localStorage.setItem('puzzlesAway', JSON.stringify(all));
+    return had;
+  } catch { return null; }
+}
+const puzBlank = (p) => !p.archive.length && !(p.cur && p.cur.placed.length) && p.series.length === 1 && !p.bank && !puzSum(p.got || {});
+// Signing out or deleting the account: this device's jigsaw starts again, so the next account gets its own.
+// Resets at once; the promise it returns saves any unsaved changes and must finish before signing out.
+function puzLeave(email, deleted) {
+  const old = puz, userId = sbUser && sb ? sbUser.id : null, safe = puzCloudDone && !puzCloudOff && !puzDirty;
+  clearTimeout(puzTimer);
+  if (deleted) puzAway(email, null);
+  else if (!safe && !puzBlank(old)) puzAway(email, old); // kept first, in case the app closes before the save below
+  const flush = !deleted && userId && puzCloudDone && !puzCloudOff && puzDirty;
+  puzGen++; puzWas.clear();
+  puz = puzFresh(); puzMemo = null; puzLoaded = puzCloudDone = puzCloudOff = puzDirty = puzBusy = false;
+  try { localStorage.removeItem('puzzles3'); } catch {}
+  if (!flush) return Promise.resolve();
+  return Promise.resolve(sb.from('puzzle_state').upsert({ user_id: userId, state: old, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }))
+    .then(({ error }) => { if (!error) puzAway(email, null); }, () => {});
 }
 async function puzLoadCloud() {
-  if (puzLoaded || !sbUser || !sb || puzCloudOff) return;
+  if (puzLoaded || puzLeaving || !sbUser || !sb || puzCloudOff) return;
   puzLoaded = true;
+  const gen = puzGen, away = puzAway(sbUser.email, null);
+  if (away && away.v === 3) { // set aside when this account last signed out here
+    const mine = puz;
+    if (puzBlank(mine) || (away.rev || 0) > (mine.rev || 0)) { puz = away; puzKeep(mine.got); } else puzKeep(away.got);
+    puzMemo = null; puzStore();
+  }
   try {
     const cloud = await puzDb.load(), mine = puz;
-    if (cloud && cloud.v === 3 && (cloud.rev || 0) > (puz.rev || 0)) { puz = cloud; puzKeep(mine.got); puzStore(); } // neither copy's pieces are lost
+    if (gen !== puzGen) return; // signed out while it was loading
+    if (cloud && cloud.v === 3 && (puzBlank(mine) || (cloud.rev || 0) > (mine.rev || 0))) { puz = cloud; puzDirty = puzKeep(mine.got); puzMemo = null; puzStore(); } // neither copy's pieces are lost
     else {
       if (cloud && puzKeep(cloud.got)) puzStore();
-      if (!cloud || (cloud.rev || 0) < (puz.rev || 0)) await puzDb.save();
+      if (!cloud || (cloud.rev || 0) < (puz.rev || 0)) await puzPush();
+      else puzDirty = false;
+      if (gen !== puzGen) return;
     }
     puzCloudDone = true;
     if (puzShown() && !formOpen() && !sheetCtx && !typing() && !pzDrag) render();
-  } catch (e) { puzLoaded = false; puzCloudErr(e); }
+  } catch (e) { if (gen === puzGen) { puzLoaded = false; puzCloudErr(e); } }
 }
 
 // ---- what you've earned
@@ -6434,8 +6491,8 @@ function puzFound() {
   for (const p of projects || []) if (p.done_on && p.done_on >= start) found[`p:${p.id}`] = puzProjectPieces(p);
   return found;
 }
-// Once something has earned its pieces they stay yours (puz.got), whatever happens to your list later:
-// unticking, deleting, a calendar event disappearing or a project reopening. Ticking it again adds nothing.
+// Once something has earned its pieces they are recorded (puz.got) and stay yours if it later goes from your
+// list: deleted, or a calendar event disappearing. Cancelling it (unticking, reopening a project) takes them back.
 const puzSum = (o) => Object.values(o).reduce((n, v) => n + v, 0);
 function puzKeep(entries) { // true when something new was added
   let grew = false;
@@ -6445,21 +6502,63 @@ function puzKeep(entries) { // true when something new was added
   }
   return grew;
 }
-function puzEarned() {
+function puzLook() {
   const found = puzFound();
+  for (const k of Object.keys(found)) puzWas.add(k);
+  return found;
+}
+// Cancelled: the thing is still there and no longer done. One that has gone altogether isn't.
+function puzCancelled(key) {
+  const type = key[0], rest = key.slice(2), cut = rest.indexOf(':');
+  if (type === 'p') { const p = projById(rest); return !!p && !p.done_on; }
+  if (type === 'o') {
+    const there = Object.values(state.weeks).map((w) => w.items[rest]).filter((it) => it && it.freq === 'once' && !it.schedule);
+    return there.length > 0 && !there.some((it) => onceDoneP(rest, it));
+  }
+  const when = rest.slice(0, cut), wk = type === 'd' ? weekOf(when) : when, it = state.weeks[wk] && state.weeks[wk].items[rest.slice(cut + 1)];
+  if (!it) return false;
+  if (type === 'w') return it.freq === 'weekly' && !periodDone(it);
+  const i = [0, 1, 2, 3, 4, 5, 6].find((n) => isoDate(dayDate(wk, n)) === when);
+  return (it.freq === 'daily' || it.freq === 'periodic') && i !== undefined && !dayDone(it, i);
+}
+// Takes back the pieces of anything cancelled since it was seen done: from the tray first, then the last ones
+// placed come off the board. Any that went into a finished jigsaw are owed (puz.owed) until earned again.
+function puzTakeBack() {
+  const found = puzLook();
+  if (!puz.got) return;
+  let back = 0;
+  for (const k of puzWas) {
+    if (found[k] || !puz.got[k] || !puzCancelled(k)) continue;
+    back += puz.got[k];
+    delete puz.got[k];
+  }
+  if (!back) return;
+  const have = puzSum(puz.got) + (puz.bank || 0), owed = puz.owed || 0;
+  const over = () => puz.archive.length * PUZ_A + (puz.cur ? puz.cur.placed.length : 0) - have - owed;
+  const lift = Math.max(0, Math.min(back, over(), puz.cur ? puz.cur.placed.length : 0));
+  if (lift) puz.cur.placed.splice(-lift);
+  puz.owed = owed + Math.max(0, Math.min(back - lift, over()));
+  puz.seen = Math.min(puz.seen || 0, have); // ticking it again is announced again
+  puzMemo = null;
+  puzSave();
+}
+function puzEarned() {
+  const found = puzLook();
   if (!puz.got) return puzSum(found) + (puz.bank || 0); // the record starts in puzSettle
-  if (puzKeep(found)) puzStore();
+  if (puzKeep(found)) { puzDirty = true; puzStore(); }
   return puzSum(puz.got) + (puz.bank || 0);
 }
 // Starts that record, and counts anything already in your jigsaws as earned, so the next tick always
 // gives pieces. It waits for the cloud copy and your projects, so nothing is worked out from half the data.
 function puzSettle() {
   if ((state.account || sbUser) && (!sbUser || projects === null || (projectsError && !/set up/.test(projectsError)) || (!puzCloudDone && !puzCloudOff))) return;
-  const first = !puz.got, found = puzFound();
+  const first = !puz.got, found = puzLook();
   puzKeep(found);
   if (!puz.got) puz.got = {};
   const used = puz.archive.length * PUZ_A + (puz.cur ? puz.cur.placed.length : 0);
-  const short = used - puzSum(puz.got) - (puz.bank || 0);
+  const gap = used - puzSum(puz.got) - (puz.bank || 0);
+  if (puz.owed) puz.owed = Math.max(0, Math.min(puz.owed, gap)); // paid off by what you've earned since
+  const short = gap - (puz.owed || 0); // anything else missing is written off
   if (short > 0) {
     // The first time, today's ticks were among those that went to paying back, so they count again.
     const again = first ? puzSum(Object.fromEntries(Object.entries(found).filter(([k]) => k.startsWith(`d:${todayISO()}:`)))) : 0;
@@ -6965,7 +7064,7 @@ function tickOnPlan(el, fn) {
   fn();
   buzz();
   const got = puzEarned() - had; // Undo's message would cover the jigsaw's own, so it carries the pieces
-  offerUndo(`${on ? 'Ticked' : 'Unticked'}${got > 0 ? ` · +${got} jigsaw pieces` : ''}`, before);
+  offerUndo(`${on ? 'Ticked' : 'Unticked'}${got ? ` · ${got > 0 ? '+' : '−'}${Math.abs(got)} jigsaw pieces` : ''}`, before);
   if (day && !was && dayFull(day)) celebrate(day);
 }
 function celebrate(d) {
