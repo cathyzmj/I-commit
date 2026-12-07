@@ -681,6 +681,9 @@ button.chead.sel b { color: var(--accent); text-decoration: underline; text-unde
 .binv { display: flex; align-items: center; gap: 8px; padding: 6px 4px; font-size: 13.5px; }
 .binv span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .binv a.mini-btn { text-decoration: none; color: var(--ink); }
+.linkish { align-self: flex-start; border: 0; background: none; padding: 4px 0; color: var(--muted); font: 400 12.5px/1.4 inherit; text-decoration: underline; cursor: pointer; }
+.five-read h3 .linkish { margin-left: 8px; }
+.blocked-label { margin-top: 14px; }
 
 /* Calendar bar: whose calendar, and sharing */
 .calbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; }
@@ -1605,6 +1608,10 @@ body.night input, body.night select, body.night textarea { background: rgba(255,
 body.night .sheet { background: rgba(28, 36, 46, .96); color: var(--ink); }
 body.night .btn, body.night .mini-btn { background: rgba(255, 255, 255, .08); color: var(--ink); }
 body.night .btn.primary, body.night .mini-btn.primary-mini, body.night .chip.on { background: var(--fill); color: #f2f7f3 !important; }
+/* Our Tree keeps its light cards at night, so what's on them keeps dark ink; the dark invite banner gets light ink. */
+body.night .gd-card .btn:not(.primary):not(.warn), body.night .gd-card .mini-btn:not(.on), body.night .gd-card input:not([type="radio"]), body.night .gd-card select {
+  background: rgba(46, 61, 47, .08); color: var(--ink-g); border-color: rgba(46, 61, 47, .16); }
+body.night .garden .banner-card { color: var(--ink); }
 body.night .pbar-seg { background: rgba(255, 255, 255, .08); }
 body.night .pbar-seg button[aria-pressed="true"] { background: rgba(255, 255, 255, .18); color: var(--ink); }
 body.night .pbar-track { background: rgba(255, 255, 255, .1); }

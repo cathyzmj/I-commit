@@ -12,7 +12,7 @@
 <main>
   <a class="top" href="./"><img src="icons/icon-192.png" alt="">I Commit!</a>
   <h1>Privacy Policy</h1>
-  <p class="updated">Last updated 2 December 2026</p>
+  <p class="updated">Last updated 6 December 2026</p>
 
   <p>I Commit! is a personal commitment tracker made and run by Cathy Zhang. This page explains what
   the app stores, why, who else handles it, and how you can delete it. In short: your data is used only
@@ -40,8 +40,20 @@
   <p>Our Tree (including your Five things entries, which your buddy can read), calendar sharing, Gallery
   projects and Academics choices are stored in a Supabase database. Its access rules let only you, and the people you choose to share with, see your rows.</p>
 
-  <p>Notifications from the iPhone and Mac apps are worked out and kept on your device. Nothing extra is
-  sent to the server for them.</p>
+  <h3>Notifications</h3>
+  <p>Reminders and the morning briefing are worked out and kept on your device. Notifications from your tree
+  buddy are different: when you're signed in on the iPhone app, your iPhone's notification token (the
+  address Apple gives this app on this phone) is saved in Supabase against your account. Your iPhone only
+  shows the notifications if you allow them. When a buddy nudges you or finishes their Five things, the server sends Apple that token with a
+  short preset message and the buddy's first name. The time of each nudge is kept to stop repeats. Signing out
+  on the phone or deleting your account removes the token.</p>
+
+  <h3>Reporting and blocking</h3>
+  <p>You can report or block anyone you share a tree or calendar with, or who invites you. A block stores whom
+  you blocked; they aren't told. A report, or a block, is read by the app's owner and stores who sent it, who
+  it is about and their email address, your reason and any details, and a copy of what that person had shared
+  with you (names, tasks, notes, Five things and event titles). Reports are kept until the reported account is
+  deleted.</p>
 
   <h2>Google user data</h2>
   <p>The app uses Google only to sign you in. It asks for your Google account ID, email address and
@@ -66,7 +78,7 @@
     <li><b>Cloudflare:</b> hosts the app and its database.</li>
     <li><b>Supabase:</b> hosts the Work Buddy, sharing, Gallery and Academics database.</li>
     <li><b>Google:</b> sign-in, and Google Calendar reads your calendar link if you add it there.</li>
-    <li><b>Apple:</b> sign-in, if you sign in with Apple.</li>
+    <li><b>Apple:</b> sign-in, if you sign in with Apple, and delivering buddy notifications to your iPhone.</li>
     <li><b>Moodle (LSE):</b> only if you connect it; the app only reads your courses.</li>
     <li><b>Notion:</b> the Applications tab reads one application tracker that the app's owner set up, for the owner only. Applications you add or import yourself are kept with your other data.</li>
   </ul>

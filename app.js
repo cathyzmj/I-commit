@@ -752,6 +752,7 @@ function welcomeHtml() {
       ${signInButtonsHtml()}
       <button class="btn full guest-btn" data-act="guest-start">Continue as guest</button>
       <p class="help">As a guest you can try it out, but nothing is kept: it starts fresh the next time you open the app. Sign in before you close it to keep what you made.</p>
+      <p class="help">By continuing you agree to the <a href="terms.html" target="_blank" rel="noopener">Terms of Service</a>. Abusive or offensive content isn’t allowed.</p>
     </section>${LEGAL_LINKS}`;
 }
 // A guest's reminder stays at the top of This week with the progress bar.
@@ -935,7 +936,7 @@ function calendarTabHtml() {
     const evs = layoutDay(timed[d]).map((e) => {
       if (e.buddy) {
         const top = ((e.start - startHour * 60) / 60) * HOUR_PX, height = Math.max(22, ((e.end - e.start) / 60) * HOUR_PX - 2);
-        return `<div class="cev buddy ${height < 40 ? 'short' : ''}" role="button" tabindex="0" data-act="buddy-ev" data-who="${escapeHtml(e.buddy.name)}" data-what="${escapeHtml(e.label)}" data-day="${d}" data-s="${e.start}" data-e="${e.end}" title="${escapeHtml(`${e.buddy.name}: ${e.label} · ${fmtTime(e.start)}–${fmtTime(e.end)}`)}"
+        return `<div class="cev buddy ${height < 40 ? 'short' : ''}" role="button" tabindex="0" data-act="buddy-ev" data-uid="${escapeHtml(e.buddy.id)}" data-who="${escapeHtml(e.buddy.name)}" data-what="${escapeHtml(e.label)}" data-day="${d}" data-s="${e.start}" data-e="${e.end}" title="${escapeHtml(`${e.buddy.name}: ${e.label} · ${fmtTime(e.start)}–${fmtTime(e.end)}`)}"
           style="top:${top}px;height:${height}px;left:calc(${(e.lane / e.lanes) * 100}% + 2px);width:calc(${100 / e.lanes}% - 4px)">
           <div class="cev-body"><b><span class="who">${escapeHtml(e.buddy.name.slice(0, 1).toUpperCase())}</span>${escapeHtml(e.label)}</b></div></div>`;
       }
@@ -963,7 +964,7 @@ function calendarTabHtml() {
 
   const hasAllDay = days.some((d) => untimed[d].length);
   const allDay = days.map((d) => `<div class="call ${d === calViewDay ? 'sel' : ''}">
-      ${untimed[d].map((x) => { if (x.buddy) return `<div class="cuntimed buddy" role="button" tabindex="0" data-act="buddy-ev" data-who="${escapeHtml(x.buddy.name)}" data-what="${escapeHtml(x.label)}" data-day="${d}" title="${escapeHtml(`${x.buddy.name}: ${x.label}`)}"><span><span class="who">${escapeHtml(x.buddy.name.slice(0, 1).toUpperCase())}</span>${escapeHtml(x.label)}</span></div>`;
+      ${untimed[d].map((x) => { if (x.buddy) return `<div class="cuntimed buddy" role="button" tabindex="0" data-act="buddy-ev" data-uid="${escapeHtml(x.buddy.id)}" data-who="${escapeHtml(x.buddy.name)}" data-what="${escapeHtml(x.label)}" data-day="${d}" title="${escapeHtml(`${x.buddy.name}: ${x.label}`)}"><span><span class="who">${escapeHtml(x.buddy.name.slice(0, 1).toUpperCase())}</span>${escapeHtml(x.label)}</span></div>`;
         if (x.ext) return `<a class="cuntimed ext" href="${x.ext.href}" style="--ev:${x.ext.color}"><span>${escapeHtml(x.ext.label)}</span></a>`;
         const [id, it] = x; const sched = !!it.schedule; const done = !sched && periodDone(it); return `<div class="cuntimed ${sched ? 'sched' : ''} ${done ? 'done' : ''}" data-open="#/c/${id}" style="--ev:${eventColor(id)}">
         ${sched ? '' : `<button class="cev-chk" data-act="pdone" data-wk="${wk}" data-id="${id}" aria-label="${escapeHtml(it.name)} done">${done ? CHECK : ''}</button>`}
@@ -1627,6 +1628,7 @@ let sb = null, sbUser = null, myProfile = null, sbLastError = '';
 let buddyView = null, buddyError = null, buddyBusy = false, buddyAutoDate = null;
 let myInvites = [];
 let calPeople = []; // calendar_people(): link_id, user_id, name, email, accepted, incoming, my_level, their_level
+let myBlocks = [], reportsWaiting = 0; // supabase/safety.sql
 const typing = () => { const a = document.activeElement; return a && $app.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName); };
 const rerenderBuddy = () => { if (['buddy', 'today', 'cal', 'plan', 'home'].includes(route.tab) && !route.id && !typing() && !wDrag) render(); };
 
@@ -1661,7 +1663,7 @@ async function sbSignOut({ deleted = false, email = '' } = {}) {
   if (sb && sbUser && pushDevice) { try { await sb.rpc('push_unregister', { p_token: pushDevice.token }); } catch { /* offline */ } }
   try { localStorage.removeItem('pushSaved'); } catch {}
   if (sb) { try { await sb.auth.signOut(); } catch { /* offline */ } }
-  sbUser = null; myProfile = null; buddyView = null; myInvites = []; calPeople = []; sharedCache.clear(); unsubscribeBuddy();
+  sbUser = null; myProfile = null; buddyView = null; myInvites = []; calPeople = []; myBlocks = []; reportsWaiting = 0; sharedCache.clear(); unsubscribeBuddy();
   projects = null; projectsError = null; projBoards.clear(); acadReset();
   puzLeaving = false;
 }
@@ -1696,20 +1698,24 @@ async function refreshBuddy() {
   const db = await getSb();
   if (!db) return;
   if (!sbUser) { const { data } = await db.auth.getSession(); sbUser = data.session ? data.session.user : null; }
-  if (!sbUser) { buddyView = null; myInvites = []; myProfile = null; rerenderBuddy(); return; }
+  if (!sbUser) { buddyView = null; myInvites = []; myProfile = null; myBlocks = []; reportsWaiting = 0; rerenderBuddy(); return; }
   savePushDevice();
   try {
-    const [prof, inv, mem, people] = await Promise.all([
+    const [prof, inv, mem, people, senders] = await Promise.all([
       db.from('profiles').select('*').eq('id', sbUser.id).maybeSingle(),
       db.rpc('my_invites'),
       db.from('pact_members').select('pact_id, joined_at').eq('user_id', sbUser.id).order('joined_at'),
       db.rpc('calendar_people'),
+      loadSafety(db),
     ]);
     if (prof.error || inv.error || mem.error) throw prof.error || inv.error || mem.error;
     myProfile = prof.data;
     calPeople = people.error ? [] : people.data || [];
     refreshCalSheet();
-    myInvites = (inv.data || []).map((x) => ({ pactId: x.pact_id, name: x.pact_name, from: x.from_names || [] }));
+    myInvites = (inv.data || []).map((x) => {
+      const by = senders.find((s) => s.pact_id === x.pact_id), from = x.from_names || [];
+      return { pactId: x.pact_id, name: x.pact_name, from, byId: by && by.invited_by, byName: (by && by.profiles && by.profiles.name) || from[0] };
+    });
     const pactId = mem.data[0] && mem.data[0].pact_id;
     if (!pactId) { buddyView = null; unsubscribeBuddy(); subscribeInvites(); }
     else {
@@ -2166,7 +2172,7 @@ function fiveCalendarHtml(p, others, h) {
   const name = fmtDay(parseISO(first), { month: 'long', ...(month.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {}) });
   const rows = p.five.rows[sel] || {}, wrote = p.five.days.get(sel) || new Set();
   const list = (things) => `<ol>${things.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ol>`;
-  const read = [p.members.find((m) => m.me), ...others].filter(Boolean).map((m) => `<h3>${m.me ? 'You' : escapeHtml(m.name)}</h3>${rows[m.id] ? list(rows[m.id])
+  const read = [p.members.find((m) => m.me), ...others].filter(Boolean).map((m) => `<h3>${m.me ? 'You' : `${escapeHtml(m.name)} ${safetyBtn(m.id, m.name)}`}</h3>${rows[m.id] ? list(rows[m.id])
     : m.me && sel < fiveDay() && !wrote.has(m.id) ? fiveCatchHtml(p, sel)
     : `<p>${wrote.has(m.id) && !m.me ? 'Written. Save yours to read it.' : 'Nothing written.'}</p>`}`).join('');
   return `<section class="gd-card five-cal" data-section="Calendar">
@@ -2304,6 +2310,7 @@ function openBuddyEvent(ds) {
   const len = s != null && e != null ? e - s : null;
   openSheet(`<div class="sheet-head"><h3>${escapeHtml(busy ? `${ds.who} is busy` : ds.what)}</h3></div>
     <div class="sev">
+      ${safetyBtn(ds.uid, ds.who)}
       <p><b>${escapeHtml(ds.who)}’s calendar</b>${busy ? '<br><span class="muted small">They share times only, not what it is.</span>' : ''}</p>
       <p>${fmtDay(parseISO(day), { weekday: 'long', day: 'numeric', month: 'long' })}<br>
         ${s != null ? `${fmtTime(s)} to ${fmtTime(e)}<span class="muted"> · ${len >= 60 ? `${Math.floor(len / 60)}h${len % 60 ? ` ${len % 60}m` : ''}` : `${len}m`}</span>` : 'All day'}</p>
@@ -2325,7 +2332,7 @@ function calInvitesHtml() {
   return calPeople.filter((p) => p.incoming && !p.accepted).map((p) => `<section class="card banner-card">
     <b>📅 ${escapeHtml(p.name || p.email)} wants to share calendars with you</b>
     <p class="small">You'll each see the other's calendar. ${escapeHtml(p.name || 'They')} shares ${p.their_level === 'busy' ? 'busy times only' : 'event names and times'}; you choose how much of yours they see.</p>
-    <div class="btn-row"><button class="btn primary" data-act="cal-accept" data-id="${p.link_id}">Accept</button><button class="btn" data-act="cal-remove" data-id="${p.link_id}">Decline</button></div></section>`).join('');
+    <div class="btn-row"><button class="btn primary" data-act="cal-accept" data-id="${p.link_id}">Accept</button><button class="btn" data-act="cal-remove" data-id="${p.link_id}">Decline</button></div>${safetyBtn(p.user_id, p.name || p.email)}</section>`).join('');
 }
 const calInviteMail = (email) => `mailto:${encodeURIComponent(email)}?${new URLSearchParams({
   subject: 'Share calendars with me on I Commit!',
@@ -2341,10 +2348,11 @@ function calShareHtml() {
       <button class="btn primary" type="submit">Invite</button>
     </form>
     ${calPeople.length ? `<div class="label" style="margin-top:14px">Sharing with</div>${calPeople.map((p) => `<div class="cpeople">
-      <div class="cp-who"><b>${escapeHtml(p.name || p.email)}</b><span>${p.accepted ? `sees your ${p.my_level === 'busy' ? 'busy times' : 'events'} · shares ${p.their_level === 'busy' ? 'busy times' : 'events'}` : p.incoming ? 'wants to share with you' : `${escapeHtml(p.email)} · waiting to accept`}</span></div>
+      <div class="cp-who"><b>${escapeHtml(p.name || p.email)}</b><span>${p.accepted ? `sees your ${p.my_level === 'busy' ? 'busy times' : 'events'} · shares ${p.their_level === 'busy' ? 'busy times' : 'events'}` : p.incoming ? 'wants to share with you' : `${escapeHtml(p.email)} · waiting to accept`}</span>${safetyBtn(p.user_id, p.name || p.email)}</div>
       ${p.incoming && !p.accepted ? `<button class="mini-btn" data-act="cal-accept" data-id="${p.link_id}">Accept</button>` : lvl(p.link_id, p.my_level)}
       ${!p.accepted && !p.incoming ? `<a class="mini-btn" href="${escapeHtml(calInviteMail(p.email))}">Email</a>` : ''}
       <button class="mini-btn" data-act="cal-remove" data-id="${p.link_id}">${p.accepted ? 'Stop' : p.incoming ? 'Decline' : 'Take back'}</button></div>`).join('')}` : ''}
+    ${blockedHtml()}
     <button class="btn full" data-act="close" style="margin-top:14px">Done</button>`;
 }
 function openCalShare() {
@@ -2384,6 +2392,68 @@ async function calSetLevel(id, level) {
   refreshBuddy();
 }
 
+// ---------- Report or block (supabase/safety.sql) ----------
+// For anyone you share a tree or calendar with, or who has invited you. Blocking ends what you share and
+// stops new invites both ways. Reports, and blocks, reach the app's owner in Supabase.
+const REPORT_REASONS = [['harassment', 'Harassment or bullying'], ['inappropriate', 'Offensive or inappropriate content'], ['spam', 'Spam or an unwanted invite'], ['other', 'Something else']];
+async function loadSafety(db) { // all quietly empty until supabase/safety.sql has been run; returns who invited you
+  const [mine, waiting, from] = await Promise.all([
+    db.from('blocks').select('blocked, name').order('created_at'),
+    db.rpc('reports_waiting'),
+    db.from('pact_invites').select('pact_id, invited_by, profiles(name)').eq('email', (sbUser.email || '').toLowerCase()),
+  ]);
+  myBlocks = mine.error ? [] : (mine.data || []).map((b) => ({ id: b.blocked, name: b.name }));
+  reportsWaiting = waiting.error ? 0 : Number(waiting.data) || 0;
+  return from.error ? [] : from.data || [];
+}
+const safetyBtn = (id, name, cls = 'linkish') => (id
+  ? `<button type="button" class="${cls}" data-act="safety" data-uid="${escapeHtml(id)}" data-name="${escapeHtml(name || 'this person')}">Report or block</button>` : '');
+function openSafety(id, name) {
+  const who = escapeHtml(name);
+  openSheet(`<div class="sheet-head"><h3>Report or block ${who}</h3><p class="muted">They aren’t told.</p></div>
+    <form class="form flat" data-form="report" data-uid="${escapeHtml(id)}">
+      <label class="f">What’s wrong?<select name="reason">${REPORT_REASONS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
+      <label class="f">Details (optional)<textarea name="details" maxlength="1000" rows="3"></textarea></label>
+      <button class="btn primary" type="submit">Send report</button>
+      <p class="help">A copy of what they’ve shared with you goes with it. Reports are looked at within 24 hours.</p>
+    </form>
+    <div class="danger"><button type="button" class="btn warn" data-act="block" data-uid="${escapeHtml(id)}" data-name="${who}">Block ${who}</button></div>
+    <p class="help">Ends what you share and stops invites both ways.</p>
+    <button type="button" class="btn full" data-act="close">Close</button>`);
+}
+function blockedHtml() {
+  if (!myBlocks.length) return '';
+  return `<div class="label blocked-label">Blocked</div>${myBlocks.map((b) => `<div class="binv"><span>${escapeHtml(b.name || 'Someone')}</span>
+    <button type="button" class="mini-btn" data-act="unblock" data-uid="${escapeHtml(b.id)}" data-name="${escapeHtml(b.name || 'Someone')}">Unblock</button></div>`).join('')}`;
+}
+const reportsLine = () => `⚑ ${reportsWaiting} report${reportsWaiting > 1 ? 's' : ''} to review`;
+const safetyError = (error) => (error.code === 'PGRST202' ? 'Reporting isn’t set up on the server yet.' : sbErr(error));
+async function sendReport(form) {
+  const f = new FormData(form), button = form.querySelector('button[type="submit"]');
+  button.disabled = true;
+  const { error } = await sb.rpc('report_user', { p_user: form.dataset.uid, p_reason: String(f.get('reason')), p_details: String(f.get('details') || '').trim() });
+  if (error) { button.disabled = false; toast(safetyError(error)); return; }
+  closeSheet();
+  toast('Report sent. Thank you.');
+  refreshBuddy();
+}
+async function blockPerson(id, name) {
+  if (!confirm(`Block ${name}?\n\nYou’ll stop seeing each other’s things and can’t invite each other. A tree you share loses them. In a bigger group that someone else started, you leave it instead.`)) return;
+  const { error } = await sb.rpc('block_user', { p_user: id });
+  if (error) { toast(safetyError(error)); return; }
+  closeSheet();
+  sharedCache.clear();
+  if (calWho === id) calWho = 'me';
+  await refreshBuddy();
+  toast(`${name} is blocked`);
+}
+async function unblockPerson(id, name) {
+  const { error } = await sb.from('blocks').delete().eq('blocked', id);
+  if (error) { toast(sbErr(error)); return; }
+  await refreshBuddy();
+  toast(`${name} is unblocked`);
+}
+
 function pactStreak(p) {
   if (p.members.length < 2) return 0;
   const all = (d) => p.members.every((m) => m.days[d]);
@@ -2402,13 +2472,15 @@ const inviteMail = (email) => `mailto:${encodeURIComponent(email)}?${new URLSear
   body: `Hi! I've invited you (${email}) to our "${buddyView ? buddyView.name : 'Work Buddy'}" tree on I Commit!, so we can grow it by keeping each other on track.\n\n1. Open ${location.origin}\n2. Sign in with Google using this Gmail\n3. Go to Our Tree and tap Accept\n`,
 }).toString().replace(/\+/g, '%20')}`;
 function invitesHtml(inPact) {
-  if (!myInvites.length) return '';
-  return myInvites.map((x) => `<section class="card banner-card" data-section="Invite">
+  const owner = reportsWaiting ? `<section class="card banner-card" data-section="Reports"><b>${reportsLine()}</b>
+    <p class="small">Open Supabase → Table Editor → reports, then set each one’s status to done.</p></section>` : '';
+  return owner + myInvites.map((x) => `<section class="card banner-card" data-section="Invite">
     <b>${escapeHtml(x.from.join(' & ') || 'Someone')} invited you to “${escapeHtml(x.name)}”</b>
     <p class="small">${inPact ? 'Accepting moves you out of your current pact.' : 'Do it together: each of you ticks your own day, and the streak grows on days you both finish.'}</p>
-    <div class="btn-row"><button class="btn primary" data-act="invite-accept" data-id="${x.pactId}">Accept</button><button class="btn" data-act="invite-decline" data-id="${x.pactId}">Decline</button></div></section>`).join('');
+    <div class="btn-row"><button class="btn primary" data-act="invite-accept" data-id="${x.pactId}">Accept</button><button class="btn" data-act="invite-decline" data-id="${x.pactId}">Decline</button></div>${safetyBtn(x.byId, x.byName)}</section>`).join('');
 }
 function inviteLine() {
+  if (reportsWaiting) return `<div class="pace"><a href="#/buddy">${reportsLine()} · open ›</a></div>`;
   const calInv = calPeople.find((p) => p.incoming && !p.accepted);
   if (calInv) return `<div class="pace"><a href="#/cal">📅 ${escapeHtml(calInv.name || calInv.email)} wants to share calendars · open ›</a></div>`;
   if (myInvites.length) return `<div class="pace"><a href="#/buddy">✉️ ${escapeHtml(myInvites[0].from.join(' & ') || 'Someone')} invited you to build a tree · open ›</a></div>`;
@@ -2572,7 +2644,8 @@ function buddyTabHtml() {
         <label class="f">Your buddy’s Gmail<input name="email" type="email" inputmode="email" autocapitalize="off" autocorrect="off" placeholder="e.g. han@gmail.com"><span class="help">They see your invite when they open I Commit! signed in with that Gmail.</span></label>
         <label class="f">Name your tree<input name="name" maxlength="60" value="Our tree"></label>
         <button class="btn primary" type="submit">Plant and invite</button>
-      </form>`);
+      </form>
+      ${myBlocks.length ? `<section class="gd-card" data-section="Blocked">${blockedHtml()}</section>` : ''}`);
   }
   const p = buddyView, today = todayISO();
   const me = p.members.find((m) => m.me) || { days: {} };
@@ -2595,7 +2668,8 @@ function buddyTabHtml() {
     ${gardenYardHtml(h.yard, three)}
     ${three ? islandHtml() : ''}
     <details class="gd-card" data-section="Settings" ${others.length || p.invited.length ? '' : 'open'}>
-      <summary><h2>Invite & settings</h2></summary>
+      <summary><h2>Invite, safety & settings</h2></summary>
+      ${others.map((m) => `<div class="binv"><span>👤 ${escapeHtml(m.name)}</span>${safetyBtn(m.id, m.name, 'mini-btn')}</div>`).join('')}
       <form class="inline binvite" data-form="buddy-email"><input name="email" type="email" inputmode="email" autocapitalize="off" autocorrect="off" placeholder="Invite by Gmail, e.g. han@gmail.com"><button class="btn primary" type="submit">Invite</button></form>
       ${p.invited.map((e) => `<div class="binv"><span>✉️ ${escapeHtml(e)} · invited</span><a class="mini-btn" href="${escapeHtml(inviteMail(e))}">Email them</a><button class="mini-btn" data-act="invite-takeback" data-email="${escapeHtml(e)}">Take back</button></div>`).join('')}
       <p class="help">They see the invite when they open I Commit! signed in with that Gmail. “Email them” opens a ready-made email in your Mail app.</p>
@@ -2605,6 +2679,7 @@ function buddyTabHtml() {
           <option value="busy" ${share === 'busy' ? 'selected' : ''}>Busy times only</option>
           <option value="names" ${share === 'names' ? 'selected' : ''}>With event names</option></select>
           <span class="help">Your timetable and one-off events. You see theirs only if they share too.</span></label></form>
+      ${blockedHtml()}
       <div class="danger"><button class="btn warn" data-act="buddy-leave">Leave this tree</button></div>
     </details>`);
 }
@@ -7211,6 +7286,9 @@ document.addEventListener('click', (e) => {
     }
     case 'push-allow': if (nativeBridge()) nativeBridge().postMessage({ type: 'reminders-ask' }); break;
     case 'buddy-leave': leavePact(); break;
+    case 'safety': openSafety(btn.dataset.uid, btn.dataset.name); break;
+    case 'block': blockPerson(btn.dataset.uid, btn.dataset.name); break;
+    case 'unblock': unblockPerson(btn.dataset.uid, btn.dataset.name); break;
     case 'tree-tick': if (buddyView) treeTick(btn.dataset.id, !myTicks(buddyView).has(btn.dataset.id)); break;
     case 'tree-task-del': treeRemoveTask(btn.dataset.id); break;
     case 'five-go': if (fiveSel) { fiveSel = null; render(); } goToFive(); break;
@@ -7524,6 +7602,7 @@ document.addEventListener('submit', (e) => {
   else if (form === 'meeting') saveMeeting(e.target);
   else if (form === 'cal-invite') { calInvite(e.target); e.target.reset(); }
   else if (form === 'buddy-email') { inviteByEmail(new FormData(e.target).get('email')); e.target.reset(); }
+  else if (form === 'report') sendReport(e.target);
   else if (form === 'buddy-note') buddyTick(true, String(new FormData(e.target).get('note') || '').trim());
   else if (form === 'stage-link') {
     const c = state.commitments.find((x) => x.id === e.target.dataset.id);

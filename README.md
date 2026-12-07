@@ -83,6 +83,13 @@ Supabase data first, then everything on the server (`DELETE /api/account`), then
 Someone who signs in with Apple and hides their email gets a private relay address, so a buddy can't
 invite them by Gmail; they can still send invites to others.
 
+## Report and block
+
+People who share a tree or calendar, or who invite each other, get **Report or block**. Set it up once:
+run `supabase/safety.sql` in Supabase → SQL Editor, then add your own sign-in email to `app_admins`
+(the line is at the top of that file). Reports arrive in Table Editor → `reports`, and the app shows you a
+notice while any are open. The Terms promise a response within 24 hours.
+
 ## Privacy
 Your data stays on your devices. With sync on, a copy is stored in your own Cloudflare D1 database
 under a hash of your private sync key. With the calendar link on, the items

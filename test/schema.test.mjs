@@ -267,4 +267,83 @@ for (const [table, col] of [['profiles', 'id'], ['pacts', 'created_by'], ['pact_
 }
 assert.equal((await as('han', 'select * from profiles where id = $1', [ids.han])).length, 1, 'Han keeps their account');
 assert.equal(await count('select count(*) n from auth.users'), 2, 'only Cathy was deleted');
+// --- report or block: people you share with or who invited you
+const safetySql = fs.readFileSync(new URL('../supabase/safety.sql', import.meta.url), 'utf8');
+await db.exec(safetySql);
+await db.exec(safetySql); // safe to run again
+for (const [who, id] of [['mia', '00000000-0000-0000-0000-00000000000b'], ['zed', '00000000-0000-0000-0000-00000000000f']]) {
+  ids[who] = id; emails[who] = `${who}@gmail.com`;
+  await db.query('insert into auth.users (id, email) values ($1, $2)', [id, emails[who]]);
+}
+const rows = async (sql, params) => (await db.query(sql, params)).rows;
+const [{ create_pact: oak }] = await as('han', "select create_pact('Oak')");
+await as('han', "insert into pact_invites (pact_id, email) values ($1, 'eve@gmail.com')", [oak]);
+await as('eve', 'select accept_invite($1)', [oak]);
+await as('eve', "insert into pact_days (pact_id, day, note) values ($1, $2, 'rude note')", [oak, today]);
+await as('eve', "insert into pact_five (pact_id, day, things) values ($1, $2, array['rude','b','c','d','e'])", [oak, today]);
+await as('eve', "insert into pact_tasks (pact_id, title, owner_id) values ($1, 'Her task', $2)", [oak, ids.eve]);
+await as('eve', "insert into calendar_links (to_email) values ('han@gmail.com')");
+await fails('mia', 'select report_user($1, $2)', [ids.eve, 'spam'], /only report/);
+await fails('mia', 'select block_user($1)', [ids.han], /only block/);
+await fails('han', 'select block_user($1)', [ids.han], /only block/);
+await fails('han', 'select report_user($1, $2)', [ids.eve, 'blocked'], /Choose a reason/);
+await fails(null, 'select block_user($1)', [ids.eve], /permission denied/);
+await fails('han', 'select connected_to($1)', [ids.eve], /permission denied/);
+await fails('han', 'select blocked_pair($1, $2)', [ids.eve, ids.han], /permission denied/);
+await fails('han', "select file_report($1, 'spam', '')", [ids.eve], /permission denied/);
+await as('han', "select report_user($1, 'inappropriate', 'Look at the note')", [ids.eve]);
+let [rep] = await rows('select * from reports');
+assert.deepEqual([rep.reporter, rep.reported, rep.reported_email, rep.reason, rep.status], [ids.han, ids.eve, 'eve@gmail.com', 'inappropriate', 'open']);
+assert.deepEqual([rep.shared.notes, rep.shared.five[0][0], rep.shared.trees[0].tree], [['rude note'], 'rude', 'Oak'], 'what they shared is kept with the report');
+assert.equal((await as('han', 'select * from reports')).length, 0, 'reports can\'t be read through the app');
+await fails('han', "insert into reports (reported, reported_email, reason) values ($1, 'x', 'spam')", [ids.eve], /row-level security/);
+await db.query("insert into app_admins (email) values ('mia@gmail.com')");
+assert.equal((await as('mia', 'select reports_waiting() n'))[0].n, 1, 'the owner is told');
+assert.equal((await as('han', 'select reports_waiting() n'))[0].n, 0, 'nobody else is');
+assert.equal((await as('han', 'select * from app_admins')).length, 0);
+
+await as('han', 'select block_user($1)', [ids.eve]);
+await as('han', 'select block_user($1)', [ids.eve]); // twice is fine
+assert.deepEqual((await as('han', 'select user_id from pact_members where pact_id = $1', [oak])).map((r) => r.user_id), [ids.han], 'they leave your tree');
+for (const table of ['pact_days', 'pact_five', 'pact_tasks']) {
+  const col = table === 'pact_tasks' ? 'owner_id' : 'user_id';
+  assert.equal((await rows(`select * from ${table} where pact_id = $1 and ${col} = $2`, [oak, ids.eve])).length, 0, `their ${table} are gone`);
+}
+assert.equal((await as('han', 'select * from calendar_people()')).length, 0, 'calendar sharing ends');
+assert.equal((await rows('select * from reports')).length, 1, 'just reported, so blocking files nothing more');
+assert.deepEqual((await as('han', 'select blocked, name from blocks')), [{ blocked: ids.eve, name: 'Eve' }]);
+assert.equal((await as('eve', 'select * from blocks')).length, 0, 'they are not told');
+const [{ create_pact: yew }] = await as('eve', "select create_pact('Yew')");
+await fails('eve', "insert into pact_invites (pact_id, email) values ($1, 'han@gmail.com')", [yew], /can’t invite/);
+await fails('eve', "insert into calendar_links (to_email) values ('han@gmail.com')", [], /can’t invite/);
+await fails('han', "insert into calendar_links (to_email) values ('eve@gmail.com')", [], /can’t invite/);
+await fails('han', "insert into pact_invites (pact_id, email) values ($1, 'eve@gmail.com')", [oak], /can’t invite/);
+await as('eve', "insert into pact_invites (pact_id, email) values ($1, 'mia@gmail.com')", [yew]);
+await as('mia', 'select accept_invite($1)', [yew]);
+await fails('mia', "insert into pact_invites (pact_id, email) values ($1, 'han@gmail.com')", [yew], /can’t invite/); // not through a friend either
+await as('han', 'delete from blocks where blocked = $1', [ids.eve]);
+await as('eve', "insert into calendar_links (to_email) values ('han@gmail.com')");
+
+// blocking straight from an invite: it goes, and the owner is told
+const [{ create_pact: elm }] = await as('zed', "select create_pact('Elm')");
+await as('zed', "insert into pact_invites (pact_id, email) values ($1, 'han@gmail.com')", [elm]);
+await as('han', 'select block_user($1)', [ids.zed]);
+assert.equal((await as('han', 'select * from my_invites()')).length, 0);
+assert.equal((await rows("select reason from reports where reported = $1", [ids.zed]))[0].reason, 'blocked');
+
+// a group of three that someone else started: the one blocking leaves, the others stay
+const [{ create_pact: ash }] = await as('mia', "select create_pact('Ash')");
+for (const who of ['han', 'eve']) {
+  await as('mia', 'insert into pact_invites (pact_id, email) values ($1, $2)', [ash, `${who}@gmail.com`]);
+  await as(who, 'select accept_invite($1)', [ash]);
+}
+await as('han', 'select block_user($1)', [ids.eve]);
+assert.deepEqual((await rows('select user_id from pact_members where pact_id = $1', [ash])).map((r) => r.user_id).sort(), [ids.mia, ids.eve].sort());
+
+// deleting accounts: your reports stay for the owner; reports about a deleted account go
+await as('han', 'select delete_my_account()');
+assert.equal((await rows('select * from blocks where blocker = $1', [ids.han])).length, 0);
+assert.equal((await rows('select * from reports where reporter is null')).length, 2);
+await db.query('delete from auth.users where id = $1', [ids.eve]);
+assert.equal((await rows('select * from reports where reported = $1', [ids.eve])).length, 0);
 console.log('ALL DATABASE RULE TESTS PASSED');
