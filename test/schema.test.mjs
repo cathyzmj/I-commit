@@ -249,6 +249,9 @@ await as('han', "update pact_five set things = array['z','b','c','d','e'] where 
 assert.equal((await as('cathy', 'select things from pact_five where user_id = $1', [ids.cathy]))[0].things[0], 'a', 'nobody else can change yours');
 await as('cathy', five, [grove, '2026-01-02']);
 assert.equal((await as('han', 'select * from pact_five where day = $1', ['2026-01-02'])).length, 1, 'any day');
+const starter = Object.keys(ids)[0]; // whoever started the tree
+await as(starter, "update pact_five set things = array['new','b','c','d','e'] where day = $1", ['2026-01-02']);
+assert.equal((await as(starter, 'select things from pact_five where day = $1', ['2026-01-02']))[0].things[0], 'new', 'you can change an earlier day');
 await db.exec(fs.readFileSync(new URL('../supabase/five-things.sql', import.meta.url), 'utf8')); // safe to run again
 await as('han', 'select leave_pact($1)', [grove]);
 assert.equal((await as('cathy', 'select distinct user_id from pact_five')).length, 1, 'leaving removes your entries');
