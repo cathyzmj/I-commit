@@ -1403,6 +1403,8 @@ input[type="time"], input[type="date"] { box-sizing: border-box; min-width: 0; m
 .five-read li { padding: 2px 0; overflow-wrap: anywhere; }
 .five-read li::marker { color: var(--crayon); font-weight: 700; }
 .five-read p { margin: 2px 0 0; font-size: 13.5px; color: #525e4c; }
+.five-edit { margin: 6px 0 2px; }
+.five-catch .btn + .btn { margin-top: 6px; }
 
 /* On touch screens, cards that scroll don't blur what's behind them: over a soft colour wash it looks the
    same, and the blur had to be redrawn while scrolling. Sheets and floating controls keep theirs. */
@@ -1604,6 +1606,8 @@ body.night .wbox { background: rgba(255, 255, 255, .06); }
 body.night input, body.night select, body.night textarea { background: rgba(255, 255, 255, .07); color: var(--ink); border-color: rgba(255, 255, 255, .12); }
 body.night .sheet { background: rgba(28, 36, 46, .96); color: var(--ink); }
 body.night .btn, body.night .mini-btn { background: rgba(255, 255, 255, .08); color: var(--ink); }
+body.night .gd-card .btn:not(.primary):not(.warn), body.night .gd-card .mini-btn:not(.on):not(.primary-mini) { background: rgba(46, 61, 47, .1); color: inherit; } /* the tree's cards stay cream */
+body.night .gd-card input, body.night .gd-card select, body.night .gd-card textarea { color: inherit; border-color: rgba(46, 61, 47, .18); }
 body.night .btn.primary, body.night .mini-btn.primary-mini, body.night .chip.on { background: var(--fill); color: #f2f7f3 !important; }
 body.night .pbar-seg { background: rgba(255, 255, 255, .08); }
 body.night .pbar-seg button[aria-pressed="true"] { background: rgba(255, 255, 255, .18); color: var(--ink); }

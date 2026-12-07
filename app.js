@@ -2024,6 +2024,7 @@ const fiveDay = () => (fiveGrace() ? addDaysISO(todayISO(), -1) : todayISO());
 let fiveSel = null;    // the day being read (null: the day being written)
 let fiveMonth = null;  // the month shown, 'YYYY-MM' (null: this month)
 let fiveDraft = null;  // { key, things } what you've typed and not saved, kept while the page redraws
+let fiveEditing = null; // an earlier day whose saved five you're changing
 const myFive = (p, day) => (sbUser && p.five && p.five.rows[day] && p.five.rows[day][sbUser.id]) || null;
 async function loadFive(p) { // p.five stays null until supabase/five-things.sql has been run
   p.five = null;
@@ -2047,6 +2048,7 @@ async function openFiveDay(day) {
   const p = buddyView;
   if (!p || !p.five) return;
   fiveSel = day === fiveDay() ? null : day;
+  fiveEditing = null; catchDraft = null;
   if (!p.five.rows[day]) await loadFiveRows(p, [day]);
   render();
 }
@@ -2077,15 +2079,16 @@ async function tickFiveFor(p, day) {
   const got = new Set(k.data.map((x) => x.task_id));
   if (myTasks(p).every((t) => got.has(t.id))) await sb.from('pact_days').upsert({ pact_id: p.id, user_id: sbUser.id, day, note: '', done_at: new Date().toISOString() });
 }
-// Catching up: writing the five things for an earlier day you missed. It fills in your log (and that day's
-// routine tick on This week), but it isn't counted for the tree and doesn't notify anyone.
+// An earlier day: catch up on one you missed, or change what you wrote. It only updates your log (catching up
+// also ticks that day's routine on This week): the tree isn't recounted and nobody is notified.
 let catchDraft = null; // { key, things }
-function fiveCatchHtml(p, day) {
-  const key = `${p.id}:${day}`, values = catchDraft && catchDraft.key === key ? catchDraft.things : ['', '', '', '', ''];
+function fiveCatchHtml(p, day, saved = null) {
+  const key = `${p.id}:${day}`, values = catchDraft && catchDraft.key === key ? catchDraft.things : saved || ['', '', '', '', ''];
   return `<form data-form="five-catch" data-day="${day}" class="five-catch">
-    <p>Missed it? Catch up here. It won’t change the tree.</p>
+    <p>${saved ? 'Change what you wrote.' : 'Missed it? Catch up here.'} It won’t change the tree.</p>
     <ol class="five-lines">${values.map((v, i) => `<li><b aria-hidden="true">${i + 1}</b><input name="t${i}" maxlength="140" value="${escapeHtml(v)}" aria-label="Thing ${i + 1} for ${fmtShort(day)}"></li>`).join('')}</ol>
-    <button class="btn full" type="submit">Save for ${fmtDay(parseISO(day), { day: 'numeric', month: 'short' })}</button>
+    <button class="btn full" type="submit">${saved ? 'Save changes' : `Save for ${fmtDay(parseISO(day), { day: 'numeric', month: 'short' })}`}</button>
+    ${saved ? '<button class="btn full" type="button" data-act="five-edit-cancel">Cancel</button>' : ''}
   </form>`;
 }
 async function saveFiveCatch(form) {
@@ -2093,12 +2096,15 @@ async function saveFiveCatch(form) {
   if (!p || !p.five || !sbUser || !(day < fiveDay())) return;
   const things = [...form.querySelectorAll('input')].map((i) => i.value.trim().slice(0, 140));
   if (things.some((t) => !t)) { toast('Write all five first'); return; }
+  const edited = !!myFive(p, day);
   const { error } = await sb.from('pact_five').upsert({ pact_id: p.id, user_id: sbUser.id, day, things, updated_at: new Date().toISOString() }, { onConflict: 'pact_id,user_id,day' });
   if (error) { toast(sbErr(error)); return; }
-  catchDraft = null;
+  catchDraft = null; fiveEditing = null;
+  (p.five.rows[day] || (p.five.rows[day] = {}))[sbUser.id] = things;
   document.activeElement.blur();
-  tickFiveRoutine(day, false); // only if that week is already on this device
-  toast(`Caught up on ${fmtShort(day)}. The tree stays as it was.`);
+  if (!edited) tickFiveRoutine(day, false); // only if that week is already on this device
+  toast(edited ? `Saved your five for ${fmtShort(day)}` : `Caught up on ${fmtShort(day)}. The tree stays as it was.`);
+  render();
   await refreshBuddy();
 }
 // From This week: today opens the card you write in; an earlier day opens that day, to read or catch up.
@@ -2166,7 +2172,9 @@ function fiveCalendarHtml(p, others, h) {
   const name = fmtDay(parseISO(first), { month: 'long', ...(month.slice(0, 4) !== today.slice(0, 4) ? { year: 'numeric' } : {}) });
   const rows = p.five.rows[sel] || {}, wrote = p.five.days.get(sel) || new Set();
   const list = (things) => `<ol>${things.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}</ol>`;
-  const read = [p.members.find((m) => m.me), ...others].filter(Boolean).map((m) => `<h3>${m.me ? 'You' : escapeHtml(m.name)}</h3>${rows[m.id] ? list(rows[m.id])
+  const mine = (things) => (sel >= fiveDay() ? list(things) // today's is changed in the card at the top
+    : fiveEditing === sel ? fiveCatchHtml(p, sel, things) : `${list(things)}<button type="button" class="mini-btn five-edit" data-act="five-edit">Edit</button>`);
+  const read = [p.members.find((m) => m.me), ...others].filter(Boolean).map((m) => `<h3>${m.me ? 'You' : escapeHtml(m.name)}</h3>${rows[m.id] ? (m.me ? mine(rows[m.id]) : list(rows[m.id]))
     : m.me && sel < fiveDay() && !wrote.has(m.id) ? fiveCatchHtml(p, sel)
     : `<p>${wrote.has(m.id) && !m.me ? 'Written. Save yours to read it.' : 'Nothing written.'}</p>`}`).join('');
   return `<section class="gd-card five-cal" data-section="Calendar">
@@ -2180,7 +2188,7 @@ function fiveCalendarHtml(p, others, h) {
       <div class="five-key">${[['sapling', 'The tree that day'], ['seed', others.length ? 'All of you wrote' : 'Written'], ...(others.length ? [['dot', 'Some of you']] : [])].map(([k, l]) => `<div><canvas data-crayon="${k}" data-seed="key" aria-hidden="true"></canvas>${l}</div>`).join('')}</div>
     </section>
     <section class="gd-card five-read" data-section="Read" aria-live="polite">
-      <div class="card-head"><h2 class="hand">${fmtDay(parseISO(sel), { day: 'numeric', month: 'long' })}</h2><span class="hint">tap a day to read it</span></div>
+      <div class="card-head"><h2 class="hand">${fmtDay(parseISO(sel), { day: 'numeric', month: 'long' })}</h2><span class="hint">tap a day to read or edit</span></div>
       ${read}
     </section>`;
 }
@@ -7224,6 +7232,8 @@ document.addEventListener('click', (e) => {
     case 'night': nightMode = btn.dataset.v; try { localStorage.setItem('night', nightMode); } catch {} applyNight(); btn.closest('.menu-night').outerHTML = nightRow(); break;
     case 'bar-mode': barMode = btn.dataset.m === 'week' ? 'week' : 'today'; try { localStorage.setItem('barMode', barMode); } catch {} render(); break;
     case 'five-day': openFiveDay(btn.dataset.day); break;
+    case 'five-edit': fiveEditing = fiveSel; render(); $app.querySelector('.five-catch input')?.focus({ preventScroll: true }); break;
+    case 'five-edit-cancel': fiveEditing = null; catchDraft = null; render(); break;
     case 'five-month': fiveMonth = btn.dataset.month; render(); break;
     case 'project-delete': deleteProject(); break;
     case 'ref-delete': deleteRef(btn.dataset.id); break;
