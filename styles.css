@@ -1668,3 +1668,49 @@ html.splashing { overflow: hidden; }
 .five-catch .five-lines { margin-top: 2px; }
 .five-catch .btn { background: #e8efdf; }
 body.night .five-catch .btn { background: rgba(255, 255, 255, .1); }
+
+/* Our Tree: the world map opened from the travel island, with a link to the couple's travel page in Notion */
+  /* the world-map sheet, in the garden's cream card style */
+  .sheet.wm, body.night .sheet.wm { background: #fffdf7; color: #2e3d2f; font-family: Calibri, ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif; max-width: 680px; padding-top: 16px; }
+  .wm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+  .wm-head h2 { margin: 0; font-size: 21px; font-weight: 800; }
+  .wm-count { margin: 2px 0 0; font-size: 13.5px; font-weight: 700; color: #6f8f55; }
+  .wm-x { border: 0; background: #e8efdf; width: 34px; height: 34px; border-radius: 11px; font-weight: 800; color: #2e3d2f; cursor: pointer; flex: none; }
+  .wm-map { position: relative; border-radius: 16px; overflow: hidden; background: #f4f1e4; padding: 6px; }
+  .wm-map canvas { display: block; width: 100%; cursor: pointer; }
+  .wm-tip { position: absolute; transform: translate(-50%, -100%); background: #2e3d2f; color: #fffdf7; font-size: 12.5px; font-weight: 700; padding: 4px 9px; border-radius: 9px; white-space: nowrap; pointer-events: none; }
+  .wm-add { display: grid; gap: 8px; margin: 12px 0 6px; }
+  .wm-add input { width: 100%; background: #fff; border-color: #e6dec9; color: #2e3d2f; }
+  .wm-search { position: relative; }
+  .wm-sugg { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none; background: #fffdf7; border-radius: 14px; box-shadow: 0 4px 0 #e6dec9, 0 14px 24px -12px rgba(46, 61, 47, .45); }
+  .wm-sugg li { padding: 9px 10px; border-radius: 10px; font-weight: 700; cursor: pointer; }
+  .wm-sugg li.on, .wm-sugg li:hover { background: #e8efdf; }
+  .wm-two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .wm-add select { width: 100%; background: #fff; border-color: #e6dec9; color: #2e3d2f; }
+  .wm-go { border: 0; border-radius: 14px; padding: 11px; background: #6f8f55; color: #fff; font: inherit; font-weight: 800; cursor: pointer; }
+  .wm-err { margin: 0; font-size: 13px; color: #c0503f; font-weight: 700; }
+  .wm-notion { margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px; }
+  .wm-nl { display: flex; align-items: center; gap: 12px; padding: 11px 14px; border-radius: 16px; background: #f4f1e6; color: #2e3d2f; text-decoration: none; }
+  .wm-nl:hover { background: #ece8da; }
+  .wm-nmark { flex: none; width: 34px; height: 34px; border-radius: 9px; background: #fff; border: 2px solid #2e3d2f; display: grid; place-items: center; font: 800 18px/1 Georgia, serif; }
+  .wm-ntext { display: flex; flex-direction: column; min-width: 0; } .wm-ntext b { font-size: 15px; } .wm-ntext span { font-size: 12.5px; color: #66705f; }
+  .wm-narrow { margin-left: auto; font-weight: 800; color: #6f8f55; }
+  .wm-nchange { align-self: flex-end; border: 0; background: none; color: #66705f; font: inherit; font-size: 12.5px; font-weight: 700; text-decoration: underline; cursor: pointer; padding: 2px 4px; }
+  .wm-nform { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 16px; background: #f4f1e6; }
+  .wm-nform > span { font-size: 13px; color: #66705f; } .wm-nform a { color: #4f6f3a; font-weight: 700; }
+  .wm-nrow { display: flex; gap: 8px; } .wm-nrow input { flex: 1; min-width: 0; border: 1.5px solid #d9d3c0; border-radius: 12px; padding: 9px 11px; font: inherit; background: #fff; } .wm-nrow .wm-go { padding: 9px 16px; }
+  .wm-list { list-style: none; margin: 8px 0 0; padding: 0; }
+  .wm-list li { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-top: 1px solid #eee8d6; }
+  .wm-what { flex: 1; min-width: 0; } .wm-what b { display: block; font-size: 15px; } .wm-what span { font-size: 12.5px; font-weight: 700; color: #8b9585; }
+  .wm-list li.been .wm-what span { color: #4d7a33; }
+  .wm-chk { width: 28px; height: 28px; border-radius: 9px; border: 2px solid #cfd8c3; background: #fff; flex: none; display: grid; place-items: center; cursor: pointer; padding: 0; }
+  .wm-chk.on { background: #6f8f55; border-color: #6f8f55; }
+  .wm-chk svg { width: 17px; height: 17px; fill: none; stroke: #fff; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+  .wm-del { border: 0; background: none; font-size: 22px; line-height: 1; color: #a3ab9c; width: 34px; height: 34px; border-radius: 10px; cursor: pointer; }
+  .wm-del:hover { background: #f3efe2; color: #c0503f; }
+  .wm-empty { color: #8b9585; font-size: 13.5px; justify-content: center; }
+/* the Dreamy sky belongs to Our Tree only */
+body:not(.gardening) .g3-sky { display: none; }
+/* the map keeps its cream card look at night too */
+body.night .sheet.wm input, body.night .sheet.wm select { background: #fff; color: #2e3d2f; border-color: #e6dec9; }
+body.night .sheet.wm ::placeholder { color: #8b9585; }
