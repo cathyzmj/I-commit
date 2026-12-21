@@ -2,6 +2,9 @@
 // (Natural Earth). WorldMap.land() gives the coastlines for the globe on the travel island; WorldMap.open()
 // fills a sheet with the map, a country search and the list. The caller owns the list and saves it:
 //   WorldMap.open(sheetEl, { trips, onChange(trips) })     trip = { id, country, place, month: 'YYYY-MM' | '', been }
+// With a Notion page linked, loadNotion() fetches its databases (countries, cities & attractions, special events);
+// those rows show on the map too, read-only here: you change them in Notion. They are fetched again
+// whenever the map opens and whenever you come back to the app (say, from editing in Notion).
 (() => {
 'use strict';
 const TOPO = window.WORLD_110M;
@@ -46,7 +49,7 @@ const EXTRA = [['Singapore', 1.35, 103.82], ['Hong Kong', 22.32, 114.17], ['Maca
   ['Tonga', -21.18, -175.2], ['Samoa', -13.76, -172.1], ['French Polynesia', -17.65, -149.43], ['Cape Verde', 15.12, -23.6], ['Comoros', -11.65, 43.33], ['Bermuda', 32.31, -64.78],
   ['Aruba', 12.52, -69.97], ['Guam', 13.44, 144.79], ['Palau', 7.51, 134.58], ['Faroe Islands', 62.0, -6.9], ['Gibraltar', 36.14, -5.35]];
 
-const plain = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9 ]/gi, '').toLowerCase().trim();
+const plain = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/&/g, ' and ').replace(/[^a-z0-9 ]/gi, '').replace(/\s+/g, ' ').toLowerCase().trim();
 let COUNTRIES = null, LAND = null;
 function load() {
   if (COUNTRIES || !TOPO) return;
@@ -66,6 +69,59 @@ function load() {
   LAND = COUNTRIES.flatMap((c) => c.shapes.map((p) => ({ rings: p, ice: c.name === 'Antarctica' || c.name === 'Greenland' || c.name === 'Fr. S. Antarctic Lands' })));
 }
 const find = (name) => { load(); const k = plain(name || ''); return k ? COUNTRIES.find((c) => !c.hide && c.keys.includes(k)) || null : null; };
+// A country as people write it in Notion: a two-letter code (JP), its English name, or its name in another
+// language (中国, 日本, Allemagne), matched through the browser's own list of country names.
+let REGION = null;
+const enName = (code) => { try { const n = new Intl.DisplayNames(['en'], { type: 'region' }).of(code); return n && n !== code ? n : ''; } catch { return ''; } };
+const byCode = (code) => { const n = enName(String(code).trim().toUpperCase()); return n ? find(n) || find(n.replace(/\s*\(.*\)$/, '').replace(/ SAR China$/, '')) : null; };
+function region(name) {
+  if (!REGION) {
+    REGION = new Map();
+    try {
+      const names = ['zh-Hans', 'zh-Hant', 'ja', 'ko', 'fr', 'de', 'es', 'it', 'pt'].map((l) => new Intl.DisplayNames([l], { type: 'region' }));
+      for (let a = 65; a < 91; a++) for (let b = 65; b < 91; b++) {
+        const code = String.fromCharCode(a, b); if (!enName(code)) continue;
+        for (const d of names) { const n = d.of(code); if (n && n !== code) REGION.set(n.toLowerCase(), code); }
+      }
+    } catch {}
+  }
+  return REGION.get(String(name || '').trim().toLowerCase()) || '';
+}
+const country = (name, code) => { load(); return (/^\s*[a-z]{2}\s*$/i.test(code || '') && byCode(code)) || find(name) || (region(name) && byCode(region(name))) || null; };
+
+// Notion rows → trips. A city or event is pinned in its country (an event through its city, if it names no
+// country); a country with nothing under it gets a pin of its own. Rows that can't be placed come back in
+// `missed`, so the sheet can say which ones need a country.
+function fromNotion(data) {
+  const trips = [], missed = [];
+  if (!data) return { trips, missed };
+  const countries = new Map((data.countries || []).map((c) => [c.id, c])), cities = new Map((data.cities || []).map((c) => [c.id, c])), used = new Set();
+  const been = (r) => !!r.been || /been|visited/i.test(r.status || ''), month = (d) => (/^\d{4}-\d{2}/.test(d || '') ? d.slice(0, 7) : '');
+  const up = (ids) => (ids || []).map((id) => countries.get(id)).find(Boolean);
+  const add = (r, c, extra) => trips.push({ id: `n-${r.id}`, src: 'notion', url: r.url, country: c.name, month: month(r.when), been: been(r), status: r.status || '', ...extra });
+  for (const ci of data.cities || []) {
+    const co = up(ci.country); if (co) used.add(co.id);
+    const c = co ? country(co.name, co.code) : country(ci.name);
+    if (!c) { missed.push(ci.name); continue; }
+    add(ci, c, { place: String(ci.name || '').slice(0, 60), kind: 'city', note: '' });
+  }
+  for (const ev of data.events || []) {
+    const city = (ev.cities || []).map((id) => cities.get(id)).find(Boolean), co = up(ev.countries) || (city && up(city.country));
+    if (co) used.add(co.id);
+    const c = co ? country(co.name, co.code) : null;
+    if (!c) { missed.push(ev.name); continue; }
+    add(ev, c, { place: String(ev.name || '').slice(0, 60), kind: 'event', note: city ? city.name : '' });
+  }
+  for (const co of data.countries || []) {
+    if (used.has(co.id)) continue;
+    const c = country(co.name, co.code);
+    if (!c) { missed.push(co.name); continue; }
+    add(co, c, { place: '', kind: 'country', note: '' });
+  }
+  return { trips, missed: missed.filter(Boolean) };
+}
+const tripKey = (t) => `${t.country}|${plain(t.place || '')}`;
+
 function search(text) {
   load(); const k = plain(text); if (!k) return [];
   const score = (c) => (c.keys[0].startsWith(k) ? 0 : c.keys.some((x) => x.startsWith(k)) ? 1 : c.keys.some((x) => x.includes(k)) ? 2 : 9);
@@ -90,10 +146,22 @@ const PIN = { plan: '#e07a5f', been: '#6f8f55' };
 
 // a link to the couple's travel page in Notion (countries & places, then cities & events); only Notion addresses are kept
 const notionUrl = (v) => { try { const u = new URL(String(v).trim()); return u.protocol === 'https:' && /(^|\.)(notion\.so|notion\.site|notion\.com)$/.test(u.hostname) ? u.href : ''; } catch { return ''; } };
+// the same page in the Notion app (Mac, iPhone), found by its 32-character page id; '' when the link has none
+const notionApp = (href) => { try { const ids = new URL(href).pathname.replace(/-/g, '').match(/[0-9a-f]{32}/gi); return ids ? `notion://www.notion.so/${ids[ids.length - 1].toLowerCase()}` : ''; } catch { return ''; } };
 
-function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notion = '', onNotion = null, template = '' } = {}) {
+function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notion = '', onNotion = null, template = '', loadNotion = null, notionRows = null, onSynced = () => {} } = {}) {
   load();
   let list = trips.slice(), picked = null, hi = -1, flash = null, link = notionUrl(notion), editing = false;
+  // what Notion says: start from the last copy so the map fills at once, then fetch it fresh
+  let fromN = fromNotion(notionRows), sync = { state: notionRows ? 'old' : 'idle', at: 0, msg: '' };
+  const shown = () => { const keys = new Set(fromN.trips.map(tripKey)); return [...fromN.trips, ...list.filter((t) => !keys.has(tripKey(t)))]; };
+  async function resync() {
+    if (!loadNotion || !link || sync.state === 'loading') return;
+    sync = { ...sync, state: 'loading' }; paintSync();
+    try { const rows = await loadNotion(link); if (!host.isConnected || host.hidden) return; fromN = fromNotion(rows); sync = { state: 'ok', at: Date.now(), msg: '' }; onSynced(rows); paintList(); draw(); }
+    catch (e) { sync = { ...sync, state: 'error', msg: (e && e.message) || 'Couldn’t reach Notion.' }; }
+    paintSync();
+  }
   host.innerHTML = `<div class="backdrop" data-wm-close></div><div class="sheet wm" role="dialog" aria-modal="true" aria-labelledby="wm-title">
     <div class="wm-head"><div><h2 id="wm-title">Our world map</h2><p class="wm-count"></p></div><button class="wm-x" data-wm-close aria-label="Close">✕</button></div>
     ${onNotion ? '<div class="wm-notion"></div>' : ''}
@@ -114,9 +182,10 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
   function paintNotion() {
     if (!nbox) return;
     if (link && !editing) {
-      nbox.innerHTML = `<a class="wm-nl" href="${esc(link)}" target="_blank" rel="noopener"><span class="wm-nmark" aria-hidden="true">N</span><span class="wm-ntext"><b>Our travel plans</b><span>Countries & places · cities & events, in Notion</span></span><span class="wm-narrow" aria-hidden="true">↗</span></a>
-        <button class="wm-nchange" type="button" data-wm-nedit>Change link</button>`;
-      return;
+      const app = notionApp(link); // opens the Notion app, already signed in; the browser link is the fallback
+      nbox.innerHTML = `<a class="wm-nl" href="${esc(app || link)}" ${app ? '' : 'target="_blank" rel="noopener"'}><span class="wm-nmark" aria-hidden="true">N</span><span class="wm-ntext"><b>Our travel plans</b><span>${app ? 'Opens in the Notion app' : 'Countries & places · cities & events, in Notion'}</span></span><span class="wm-narrow" aria-hidden="true">↗</span></a>
+        <div class="wm-nacts"><span class="wm-nsync" aria-live="polite"></span>${app ? `<a class="wm-nchange" href="${esc(link)}" target="_blank" rel="noopener">Open in browser</a>` : ''}<button class="wm-nchange" type="button" data-wm-nedit>Change link</button></div>`;
+      paintSync(); return;
     }
     nbox.innerHTML = `<form class="wm-nform" autocomplete="off"><b>Plan the details in Notion</b>
       <span>Paste the link to your travel page: the countries and places you want to see, then the cities and special events.${template ? ` <a href="${esc(template)}" target="_blank" rel="noopener">Get the template</a>` : ''}</span>
@@ -125,11 +194,18 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
     const f = nbox.querySelector('form');
     f.addEventListener('submit', (e) => { e.preventDefault(); const v = notionUrl(f.url.value); const er = f.querySelector('.wm-err');
       if (!v) { er.textContent = 'That doesn’t look like a Notion link. Copy it from Share → Copy link in Notion.'; er.hidden = false; f.url.focus(); return; }
-      link = v; editing = false; onNotion(link); paintNotion(); });
+      link = v; editing = false; const saved = onNotion(link); fromN = fromNotion(null); paintNotion(); paintList(); draw(); Promise.resolve(saved).then(resync, resync); }); // read Notion once the link is kept
+  }
+  function paintSync() {
+    const el = nbox && nbox.querySelector('.wm-nsync'); if (!el || !loadNotion) return;
+    const n = fromN.trips.length, ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : 'earlier'; };
+    el.classList.toggle('bad', sync.state === 'error');
+    el.textContent = sync.state === 'loading' ? 'Syncing from Notion…' : sync.state === 'error' ? sync.msg
+      : sync.state === 'ok' ? `${n} from Notion · updated ${ago(sync.at)}` : n ? `${n} from Notion` : '';
   }
   if (nbox) nbox.addEventListener('click', (e) => {
     if (e.target.closest('[data-wm-nedit]')) { editing = true; paintNotion(); nbox.querySelector('input').focus(); }
-    else if (e.target.closest('[data-wm-nremove]')) { link = ''; editing = false; onNotion(''); paintNotion(); }
+    else if (e.target.closest('[data-wm-nremove]')) { link = ''; editing = false; onNotion(''); fromN = fromNotion(null); sync = { state: 'idle', at: 0, msg: '' }; paintNotion(); paintList(); draw(); }
   });
 
   function draw() {
@@ -145,7 +221,7 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
     ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1; // a faint grid, like a printed map
     for (let lon = -150; lon <= 150; lon += 30) { ctx.beginPath(); for (let lat = -90; lat <= 90; lat += 5) { const [x, y] = at(lon, lat); lat === -90 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); } ctx.stroke(); }
     for (let lat = -30; lat <= 60; lat += 30) { ctx.beginPath(); for (let lon = -180; lon <= 180; lon += 5) { const [x, y] = at(lon, lat); lon === -180 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); } ctx.stroke(); }
-    const status = {}; for (const t of list) status[t.country] = status[t.country] === 'plan' || !t.been ? 'plan' : 'been';
+    const status = {}; for (const t of shown()) status[t.country] = status[t.country] === 'plan' || !t.been ? 'plan' : 'been';
     paths = [];
     for (const c of COUNTRIES) {
       if (!c.shapes.length || c.name === 'Antarctica' || c.name === 'Fr. S. Antarctic Lands') continue;
@@ -157,11 +233,11 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
       if (!c.hide) paths.push([p, c]);
     }
     ctx.restore();
-    // pins: one per trip, a little spread when several share a country
+    // pins: one per trip, gathered round the country's middle when several share it
     pins = []; const seen = {};
-    for (const t of order(list)) {
+    for (const t of order(shown())) {
       const c = find(t.country); if (!c) continue;
-      const n = seen[c.name] = (seen[c.name] || 0) + 1; let [x, y] = at(c.lon, c.lat); x += (n - 1) * 7; y -= (n - 1) * 3;
+      const n = seen[c.name] = (seen[c.name] || 0) + 1; let [x, y] = at(c.lon, c.lat); const r = 4.2 * Math.sqrt(n - 1), ang = (n - 1) * 2.4; x += r * Math.cos(ang); y += r * Math.sin(ang) * 0.7; // a small cluster around the country
       const col = t.been ? PIN.been : PIN.plan;
       ctx.fillStyle = 'rgba(46,61,47,.18)'; ctx.beginPath(); ctx.ellipse(x, y + 1, 4, 1.6, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = col; ctx.strokeStyle = '#fffdf7'; ctx.lineWidth = 2;
@@ -170,12 +246,18 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
       pins.push({ x, y: y - 9, t });
     }
   }
+  const subline = (t) => (t.src === 'notion'
+    ? [t.kind === 'event' ? 'Event' : '', t.note, t.been ? 'Been' : t.status && !/been/i.test(t.status) ? t.status : '', t.month ? monthName(t.month) : ''].filter(Boolean).join(' · ') || 'To visit'
+    : t.been ? `Been · ${monthName(t.month)}` : monthName(t.month));
   function paintList() {
-    const been = list.filter((t) => t.been).length;
-    $('.wm-count').textContent = list.length ? `${list.length} place${list.length === 1 ? '' : 's'} on our list${been ? ` · ${been} been` : ''}` : 'Where shall we go together?';
-    $('.wm-list').innerHTML = order(list).map((t) => `<li class="${t.been ? 'been' : ''}" data-id="${t.id}">
+    const all = shown(), been = all.filter((t) => t.been).length;
+    $('.wm-count').textContent = all.length ? `${all.length} place${all.length === 1 ? '' : 's'} on our list${been ? ` · ${been} been` : ''}` : 'Where shall we go together?';
+    const missed = fromN.missed.length ? `<li class="wm-empty wm-missed">Not on the map yet: ${esc(fromN.missed.join(', '))}. In Notion, link ${fromN.missed.length === 1 ? 'it' : 'them'} to a country or a city.</li>` : '';
+    $('.wm-list').innerHTML = missed + order(all).map((t) => t.src === 'notion' ? `<li class="${t.been ? 'been' : ''} wm-fromn" data-id="${t.id}">
+      <a class="wm-chk wm-nmini" href="${esc(notionApp(t.url) || t.url)}" ${notionApp(t.url) ? '' : 'target="_blank" rel="noopener"'} aria-label="Open ${esc(t.place || t.country)} in Notion">N</a>
+      <div class="wm-what"><b>${esc(t.place ? `${t.place}, ${t.country}` : t.country)}</b><span>${esc(subline(t))}</span></div></li>` : `<li class="${t.been ? 'been' : ''}" data-id="${t.id}">
       <button class="wm-chk ${t.been ? 'on' : ''}" data-wm-been aria-pressed="${t.been}" aria-label="Been to ${esc(t.place || t.country)}">${t.been ? '<svg viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></svg>' : ''}</button>
-      <div class="wm-what"><b>${esc(t.place ? `${t.place}, ${t.country}` : t.country)}</b><span>${t.been ? `Been · ${esc(monthName(t.month))}` : esc(monthName(t.month))}</span></div>
+      <div class="wm-what"><b>${esc(t.place ? `${t.place}, ${t.country}` : t.country)}</b><span>${esc(subline(t))}</span></div>
       <button class="wm-del" data-wm-del aria-label="Remove ${esc(t.place || t.country)}">×</button></li>`).join('') || '<li class="wm-empty">Search a country above to add the first place.</li>';
   }
   const commit = () => { onChange(list.slice()); paintList(); draw(); };
@@ -207,7 +289,7 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
   host.addEventListener('click', (e) => {
     if (e.target.closest('[data-wm-close]')) { close(); return; }
     const li = e.target.closest('.wm-list li[data-id]'); if (!li) return;
-    const t = list.find((x) => x.id === li.dataset.id);
+    const t = list.find((x) => x.id === li.dataset.id); if (!t) return; // a Notion row: changed in Notion
     if (e.target.closest('[data-wm-been]')) { t.been = !t.been; commit(); }
     else if (e.target.closest('[data-wm-del]')) { list = list.filter((x) => x !== t); commit(); }
   });
@@ -215,7 +297,7 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
   canvas.addEventListener('click', (e) => {
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     const pin = pins.find((p) => Math.hypot(p.x - x, p.y - y) < 11);
-    if (pin) { tip.textContent = `${pin.t.place ? `${pin.t.place}, ` : ''}${pin.t.country} · ${pin.t.been ? 'been' : monthName(pin.t.month)}`; tip.style.left = `${pin.x}px`; tip.style.top = `${pin.y - 12}px`; tip.hidden = false; return; }
+    if (pin) { tip.textContent = `${pin.t.place ? `${pin.t.place}, ` : ''}${pin.t.country} · ${pin.t.been ? 'been' : pin.t.src === 'notion' && !pin.t.month ? 'to visit' : monthName(pin.t.month)}`; tip.style.left = `${pin.x}px`; tip.style.top = `${pin.y - 12}px`; tip.hidden = false; return; }
     tip.hidden = true;
     const ctx = canvas.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); const dpr = canvas.width / r.width;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -224,11 +306,12 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
   });
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   const onResize = () => draw();
-  document.addEventListener('keydown', onKey); window.addEventListener('resize', onResize);
-  function close() { document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize); host.hidden = true; host.innerHTML = ''; onClose(); }
-  paintNotion(); paintList(); draw();
+  const onBack = () => { if (document.visibilityState === 'visible' && Date.now() - sync.at > 5000) resync(); }; // back from editing in Notion
+  document.addEventListener('keydown', onKey); window.addEventListener('resize', onResize); document.addEventListener('visibilitychange', onBack); window.addEventListener('focus', onBack);
+  function close() { document.removeEventListener('keydown', onKey); window.removeEventListener('resize', onResize); document.removeEventListener('visibilitychange', onBack); window.removeEventListener('focus', onBack); host.hidden = true; host.innerHTML = ''; onClose(); }
+  paintNotion(); paintList(); draw(); resync();
   return { close, update(next) { list = next.slice(); paintList(); draw(); } };
 }
 
-window.WorldMap = { open, notionUrl, find, search, land: () => { load(); return LAND || []; }, countries: () => { load(); return COUNTRIES || []; }, monthName };
+window.WorldMap = { open, notionUrl, notionApp, fromNotion, country, find, search, land: () => { load(); return LAND || []; }, countries: () => { load(); return COUNTRIES || []; }, monthName };
 })();

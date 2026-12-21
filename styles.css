@@ -1695,6 +1695,12 @@ body.night .five-catch .btn { background: rgba(255, 255, 255, .1); }
   .wm-nmark { flex: none; width: 34px; height: 34px; border-radius: 9px; background: #fff; border: 2px solid #2e3d2f; display: grid; place-items: center; font: 800 18px/1 Georgia, serif; }
   .wm-ntext { display: flex; flex-direction: column; min-width: 0; } .wm-ntext b { font-size: 15px; } .wm-ntext span { font-size: 12.5px; color: #66705f; }
   .wm-narrow { margin-left: auto; font-weight: 800; color: #6f8f55; }
+  .wm-nacts { align-self: stretch; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+  .wm-nsync { margin-right: auto; padding-left: 4px; font-size: 12.5px; color: #7d8676; }
+  .wm-nsync.bad { color: #b4533f; }
+  .wm-nmini { text-decoration: none; font: 700 14px/1 Georgia, 'Times New Roman', serif; color: #2e3d2f; border-color: #d9d4c2; background: #f4f1e6; }
+  .wm-list li.been .wm-nmini { color: #4d7a33; }
+  .wm-missed { color: #9a6b3a; }
   .wm-nchange { align-self: flex-end; border: 0; background: none; color: #66705f; font: inherit; font-size: 12.5px; font-weight: 700; text-decoration: underline; cursor: pointer; padding: 2px 4px; }
   .wm-nform { display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-radius: 16px; background: #f4f1e6; }
   .wm-nform > span { font-size: 13px; color: #66705f; } .wm-nform a { color: #4f6f3a; font-weight: 700; }

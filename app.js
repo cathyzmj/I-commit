@@ -2536,15 +2536,33 @@ async function saveTravel(patch) {
   const { error } = await sb.from('pacts').update(row).eq('id', p.id);
   if (error) toast('Couldn’t save the travel list. Check your connection.');
 }
+// The Notion travel page, read live through /api/travel (only for the tree's own members) and kept per tree on
+// this device, so the map and the island's label fill at once next time. Needs the tree to keep the link.
+const TRAVEL_TEMPLATE = 'https://app.notion.com/p/The-World-is-Our-Oyster-4369fd579b8980519393c90ff233f8a1';
+const notionRowsOf = (p) => (p ? travelLocal(`notion-rows:${p.id}`, null) : null);
+async function loadTravelNotion(p) {
+  const { data } = await sb.auth.getSession(), token = data.session && data.session.access_token;
+  if (!token) throw new Error('Sign in again to sync from Notion.');
+  let res;
+  try { res = await fetch(`/api/travel?pact=${encodeURIComponent(p.id)}`, { headers: { authorization: `Bearer ${token}` } }); }
+  catch { throw new Error('Couldn’t reach Notion. Check your connection.'); }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || 'Couldn’t reach Notion.');
+  try { localStorage.setItem(`travel-notion-rows:${p.id}`, JSON.stringify(body)); } catch {}
+  return body;
+}
+function notionTripsOf(p) { return window.WorldMap && WorldMap.fromNotion ? WorldMap.fromNotion(notionRowsOf(p)).trips : []; }
 let worldMap = null;
 function openWorldMap() {
   if (worldMap || !window.WorldMap) return;
   const p = buddyView && sbUser ? buddyView : null, t = travelOf(p);
+  const refresh = () => { if (route.tab === 'buddy' && window.Garden3D) try { Garden3D.attach($app.querySelector('[data-garden-hero]'), gardenData()); } catch {} };
   document.body.classList.add('locked');
   worldMap = WorldMap.open($sheet, {
-    trips: t.trips, notion: t.notion,
+    trips: t.trips, notion: t.notion, template: TRAVEL_TEMPLATE,
+    ...(t.shared ? { notionRows: notionRowsOf(p), loadNotion: () => loadTravelNotion(p), onSynced: refresh } : {}),
     onChange: (next) => { saveTravel({ trips: next }); if (route.tab === 'buddy' && window.Garden3D) try { Garden3D.attach($app.querySelector('[data-garden-hero]'), gardenData()); } catch {} },
-    onNotion: (url) => saveTravel({ notion: url }),
+    onNotion: async (url) => { if (t.shared && p) try { localStorage.removeItem(`travel-notion-rows:${p.id}`); } catch {} await saveTravel({ notion: url }); },
     onClose: () => { worldMap = null; document.body.classList.remove('locked'); },
   });
 }
@@ -2561,7 +2579,8 @@ function maybeDeliverGift() {
 function gardenData() {
   const p = buddyView && sbUser ? buddyView : null;
   const look = { look: island.look, sky: island.sky, season: islandSeason(), flowers: island.flowers };
-  const t = travelOf(p), left = t.trips.filter((x) => !x.been).length;
+  const t = travelOf(p), fromN = t.shared ? notionTripsOf(p) : [], seen = new Set(fromN.map((x) => `${x.country}|${(x.place || '').toLowerCase()}`));
+  const left = [...fromN, ...t.trips.filter((x) => !seen.has(`${x.country}|${(x.place || '').toLowerCase()}`))].filter((x) => !x.been).length;
   const travel = { key: 'travel', title: 'Travel island', sub: left ? `${left} place${left === 1 ? '' : 's'} to go` : 'Our world map', nav: 'Travel' };
   if (!p) return { ...look, winter: islandWinter(), pets: island, stage: 4, wilt: false, fruit: '#d9483b', people: { me: false, buddy: null }, yard: [], who: '<b>Our Tree</b><small>Plant a seed together</small>', side: '', places: [travel], panels: { travel: '<h2>Travel island</h2><p>Your world map of places to go together.</p>' } };
   const today = todayISO(), h = treeHistory(p), { cur, yard } = h, streak = pactStreak(p);
