@@ -237,14 +237,13 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
     const lat = rho ? Math.asin(cc * Math.sin(p0) + v * sc * Math.cos(p0) / rho) : p0;
     return [view.lon + Math.atan2(u * sc, rho * cc * Math.cos(p0) - v * sc * Math.sin(p0)) / RAD, lat / RAD];
   }
-  // turn to the middle of our places, as close as still shows them all
+  // turn to the middle of our places, the whole globe in view
   function fitView() {
     layout(); const cs = shown().map((t) => find(t.country)).filter(Boolean);
     let X = 0, Y = 0, Z = 0; const v3 = (c) => [Math.cos(c.lat * RAD) * Math.cos(c.lon * RAD), Math.cos(c.lat * RAD) * Math.sin(c.lon * RAD), Math.sin(c.lat * RAD)];
     for (const c of cs) { const [a, b, d] = v3(c); X += a; Y += b; Z += d; }
     const m = Math.hypot(X, Y, Z); if (!cs.length || m < 1e-6) return { lon: 20, lat: 25, k: 1 };
-    const far = Math.max(...cs.map((c) => { const [a, b, d] = v3(c); return Math.acos(Math.max(-1, Math.min(1, (a * X + b * Y + d * Z) / m))); }));
-    return { lon: Math.atan2(Y, X) / RAD, lat: clampLat(Math.atan2(Z, Math.hypot(X, Y)) / RAD), k: far > 1.2 ? 1 : Math.min(4, Math.max(1, 0.72 / Math.sin(Math.max(far, 0.05)))) };
+    return { lon: Math.atan2(Y, X) / RAD, lat: clampLat(Math.atan2(Z, Math.hypot(X, Y)) / RAD), k: 1 }; // the whole ball, turned to our places: zooming in is yours to do
   }
   const redraw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); }); };
   // glide to a view (buttons, double-tap, "show all"); fingers and trackpads move it at once
