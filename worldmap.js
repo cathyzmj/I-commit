@@ -158,14 +158,16 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
   async function resync() {
     if (!loadNotion || !link || sync.state === 'loading') return;
     sync = { ...sync, state: 'loading' }; paintSync();
-    try { const rows = await loadNotion(link); if (!host.isConnected || host.hidden) return; fromN = fromNotion(rows); sync = { state: 'ok', at: Date.now(), msg: '' }; onSynced(rows); paintList(); draw(); }
+    try { const rows = await loadNotion(link); if (!host.isConnected || host.hidden) return; fromN = fromNotion(rows); if (!touched) fitted = false; /* frame the places Notion brought, unless you've moved the map */ sync = { state: 'ok', at: Date.now(), msg: '' }; onSynced(rows); paintList(); draw(); }
     catch (e) { sync = { ...sync, state: 'error', msg: (e && e.message) || 'Couldn’t reach Notion.' }; }
     paintSync();
   }
   host.innerHTML = `<div class="backdrop" data-wm-close></div><div class="sheet wm" role="dialog" aria-modal="true" aria-labelledby="wm-title">
     <div class="wm-head"><div><h2 id="wm-title">Our world map</h2><p class="wm-count"></p></div><button class="wm-x" data-wm-close aria-label="Close">✕</button></div>
     ${onNotion ? '<div class="wm-notion"></div>' : ''}
-    <div class="wm-map"><canvas aria-label="World map with the places on our list"></canvas><span class="wm-tip" hidden></span></div>
+    <div class="wm-map"><canvas tabindex="0" aria-label="Globe with the places on our list. Drag to spin it, pinch or use the buttons to zoom; arrow keys turn it."></canvas>
+      <div class="wm-zoom"><button type="button" data-wm-zoom="in" aria-label="Zoom in">+</button><button type="button" data-wm-zoom="out" aria-label="Zoom out">−</button><button type="button" data-wm-zoom="fit" aria-label="Show all our places"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button></div>
+      <span class="wm-tip" hidden></span></div>
     <form class="wm-add" autocomplete="off">
       <div class="wm-search"><input name="country" placeholder="Search a country" aria-label="Country" role="combobox" aria-expanded="false" aria-controls="wm-sugg" aria-autocomplete="list"><ul class="wm-sugg" id="wm-sugg" role="listbox" hidden></ul></div>
       <input name="place" maxlength="60" placeholder="Place, e.g. Kyoto (optional)" aria-label="Place (optional)">
@@ -177,6 +179,7 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
     <ul class="wm-list"></ul></div>`;
   host.hidden = false;
   const $ = (s) => host.querySelector(s), canvas = $('canvas'), form = $('form'), input = form.country, sugg = $('.wm-sugg'), tip = $('.wm-tip'), err = $('.wm-err');
+  const zin = $('[data-wm-zoom="in"]'), zout = $('[data-wm-zoom="out"]');
   let paths = [], pins = [];
   const nbox = $('.wm-notion');
   function paintNotion() {
@@ -208,36 +211,103 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
     else if (e.target.closest('[data-wm-nremove]')) { link = ''; editing = false; onNotion(''); fromN = fromNotion(null); sync = { state: 'idle', at: 0, msg: '' }; paintNotion(); paintList(); draw(); }
   });
 
+  // The map is a globe: drag to spin it, pinch or use the buttons to come closer. It opens turned towards your places.
+  // The country outlines are kept in radians once; each frame only turns and projects them (orthographic).
+  const KMAX = 6, still = matchMedia('(prefers-reduced-motion: reduce)').matches, RAD = Math.PI / 180, TAU = Math.PI * 2;
+  const clampLat = (v) => Math.max(-70, Math.min(80, v));
+  let geo = null, view = { lon: 20, lat: 25, k: 1 }, fitted = false, touched = false, frame = 0, anim = 0;
+  function layout() {
+    const w = canvas.clientWidth; if (geo && geo.w === w) return geo;
+    if (!geo) geo = { lands: COUNTRIES.filter((c) => c.shapes.length && c.name !== 'Antarctica' && c.name !== 'Fr. S. Antarctic Lands')
+      .map((c) => [c, c.shapes.flatMap((poly) => poly.map((r) => r.map(([lon, lat]) => [lon * RAD, Math.sin(lat * RAD), Math.cos(lat * RAD)])))]) };
+    else fitted = false; // a new width: turn to our places again
+    const h = Math.round(Math.min(w, Math.max(260, Math.min(w * (w < 560 ? 0.92 : 0.75), innerHeight * 0.55)))); // nearly square on a phone, so the globe fills the width
+    return Object.assign(geo, { w, h, cx: w / 2, cy: h / 2, R0: Math.min(w, h) / 2 - 14 });
+  }
+  // where a point of the earth lands on screen: [x, y, facing], facing > 0 on our side of the globe
+  function projector() {
+    const { cx, cy, R0 } = geo, R = R0 * view.k, l0 = view.lon * RAD, s0 = Math.sin(view.lat * RAD), c0 = Math.cos(view.lat * RAD);
+    const p = (l, sp, cp) => { const d = l - l0, cd = Math.cos(d); return [cx + R * cp * Math.sin(d), cy - R * (c0 * sp - s0 * cp * cd), s0 * sp + c0 * cp * cd]; };
+    return { R, p, at: (lon, lat) => p(lon * RAD, Math.sin(lat * RAD), Math.cos(lat * RAD)) };
+  }
+  // and back: the longitude and latitude under a point of the box (null off the globe)
+  function invert(x, y) {
+    const R = geo.R0 * view.k, u = (x - geo.cx) / R, v = (geo.cy - y) / R, rho = Math.hypot(u, v); if (rho > 1) return null;
+    const c = Math.asin(rho), sc = Math.sin(c), cc = Math.cos(c), p0 = view.lat * RAD;
+    const lat = rho ? Math.asin(cc * Math.sin(p0) + v * sc * Math.cos(p0) / rho) : p0;
+    return [view.lon + Math.atan2(u * sc, rho * cc * Math.cos(p0) - v * sc * Math.sin(p0)) / RAD, lat / RAD];
+  }
+  // turn to the middle of our places, as close as still shows them all
+  function fitView() {
+    layout(); const cs = shown().map((t) => find(t.country)).filter(Boolean);
+    let X = 0, Y = 0, Z = 0; const v3 = (c) => [Math.cos(c.lat * RAD) * Math.cos(c.lon * RAD), Math.cos(c.lat * RAD) * Math.sin(c.lon * RAD), Math.sin(c.lat * RAD)];
+    for (const c of cs) { const [a, b, d] = v3(c); X += a; Y += b; Z += d; }
+    const m = Math.hypot(X, Y, Z); if (!cs.length || m < 1e-6) return { lon: 20, lat: 25, k: 1 };
+    const far = Math.max(...cs.map((c) => { const [a, b, d] = v3(c); return Math.acos(Math.max(-1, Math.min(1, (a * X + b * Y + d * Z) / m))); }));
+    return { lon: Math.atan2(Y, X) / RAD, lat: clampLat(Math.atan2(Z, Math.hypot(X, Y)) / RAD), k: far > 1.2 ? 1 : Math.min(4, Math.max(1, 0.72 / Math.sin(Math.max(far, 0.05)))) };
+  }
+  const redraw = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; draw(); }); };
+  // glide to a view (buttons, double-tap, "show all"); fingers and trackpads move it at once
+  function glideTo(to, glide = true) {
+    cancelAnimationFrame(anim); tip.hidden = true;
+    to = { lon: to.lon, lat: clampLat(to.lat), k: Math.min(KMAX, Math.max(1, to.k)) };
+    if (!glide || still) { view = to; redraw(); return; }
+    const from = { ...view }, dl = ((to.lon - from.lon) % 360 + 540) % 360 - 180, t0 = performance.now(); // the short way round
+    const step = (now) => { const t = Math.min(1, (now - t0) / 420), e = 1 - (1 - t) ** 3;
+      view = { lon: from.lon + dl * e, lat: from.lat + (to.lat - from.lat) * e, k: from.k * (to.k / from.k) ** e }; draw();
+      if (t < 1) anim = requestAnimationFrame(step); };
+    anim = requestAnimationFrame(step);
+  }
+  const zoomTo = (k, glide = true) => glideTo({ ...view, k }, glide);
+  // come closer to k while the place under the fingers (lon, lat) stays roughly under them
+  const toward = (v, ll, k) => { if (!ll) return { ...v, k }; const f = v.k / k, dl = ((v.lon - ll[0]) % 360 + 540) % 360 - 180; return { k, lon: ll[0] + dl * f, lat: clampLat(ll[1] + (v.lat - ll[1]) * f) }; };
+
   function draw() {
-    const w = canvas.clientWidth, pad = 8, h = Math.round(w * (TOP - BOTTOM) / (2 * XMAX)) + pad, dpr = Math.min(2, devicePixelRatio || 1); // pad: room for a pin right at the top
-    canvas.style.height = `${h}px`; canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr);
-    const ctx = canvas.getContext('2d'), sx = w / (2 * XMAX), at = (lon, lat) => { const [x, y] = project(lon, lat); return [(x + XMAX) * sx, pad + (TOP - y) * sx]; };
+    const g = layout(), { w, h, cx, cy } = g, dpr = Math.min(2, devicePixelRatio || 1);
+    if (!fitted) { view = fitView(); fitted = true; }
+    const W = Math.round(w * dpr), H = Math.round(h * dpr);
+    if (canvas.width !== W || canvas.height !== H) { canvas.style.height = `${h}px`; canvas.width = W; canvas.height = H; }
+    const { R, p, at } = projector(), k = view.k, ctx = canvas.getContext('2d');
+    zin.disabled = k >= KMAX - 0.01; zout.disabled = k <= 1.01;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
-    // the sea: the projection's rounded outline, clipped to the crop
-    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, w, h); ctx.clip(); ctx.beginPath();
-    for (let lat = -90; lat <= 90; lat += 3) { const [x, y] = at(-180, lat); lat === -90 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); }
-    for (let lat = 90; lat >= -90; lat -= 3) { const [x, y] = at(180, lat); ctx.lineTo(x, y); }
-    ctx.closePath(); ctx.fillStyle = '#dcebee'; ctx.fill(); ctx.clip(); // land stays inside the map's outline
-    ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 1; // a faint grid, like a printed map
-    for (let lon = -150; lon <= 150; lon += 30) { ctx.beginPath(); for (let lat = -90; lat <= 90; lat += 5) { const [x, y] = at(lon, lat); lat === -90 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); } ctx.stroke(); }
-    for (let lat = -30; lat <= 60; lat += 30) { ctx.beginPath(); for (let lon = -180; lon <= 180; lon += 5) { const [x, y] = at(lon, lat); lon === -180 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); } ctx.stroke(); }
+    if (k < 1.1) { ctx.fillStyle = 'rgba(46,61,47,.09)'; ctx.beginPath(); ctx.ellipse(cx, cy + R + 6, R * 0.6, 5, 0, 0, TAU); ctx.fill(); } // its shadow on the paper
+    ctx.save(); ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fillStyle = '#dcebee'; ctx.fill(); ctx.clip(); // the sea
+    // a faint grid, like a printed globe
+    ctx.strokeStyle = 'rgba(255,255,255,.6)'; ctx.lineWidth = 1; ctx.beginPath();
+    const line = (pts) => { let on = false; for (const [lon, lat] of pts) { const [x, y, f] = at(lon, lat); if (f > 0) { on ? ctx.lineTo(x, y) : ctx.moveTo(x, y); on = true; } else on = false; } };
+    for (let lon = -180; lon < 180; lon += 30) line(Array.from({ length: 41 }, (_, i) => [lon, -80 + i * 4]));
+    for (let lat = -60; lat <= 60; lat += 30) line(Array.from({ length: 91 }, (_, i) => [-180 + i * 4, lat]));
+    ctx.stroke();
+    // the countries; the part of a country round the back is folded onto the edge, where the clip hides it
     const status = {}; for (const t of shown()) status[t.country] = status[t.country] === 'plan' || !t.been ? 'plan' : 'been';
-    paths = [];
-    for (const c of COUNTRIES) {
-      if (!c.shapes.length || c.name === 'Antarctica' || c.name === 'Fr. S. Antarctic Lands') continue;
-      const p = new Path2D();
-      for (const poly of c.shapes) for (const r of poly) r.forEach(([lon, lat], i) => { const [x, y] = at(lon, lat); i ? p.lineTo(x, y) : p.moveTo(x, y); });
+    paths = []; ctx.strokeStyle = '#fbf9f0'; ctx.lineWidth = 0.7 * Math.min(k, 2.2);
+    for (const [c, rings] of g.lands) {
+      const path = new Path2D(); let any = false;
+      for (const r of rings) {
+        const pts = r.map(([l, sp, cp]) => p(l, sp, cp)); if (!pts.some((q) => q[2] > 0)) continue; any = true;
+        pts.forEach(([x, y, f], i) => { if (f <= 0) { const dx = x - cx, dy = y - cy, m = Math.hypot(dx, dy) || 1; x = cx + dx / m * R; y = cy + dy / m * R; } i ? path.lineTo(x, y) : path.moveTo(x, y); });
+        path.closePath();
+      }
+      if (!any) continue;
       const s = status[c.name];
       ctx.fillStyle = s === 'plan' ? '#f0b49d' : s === 'been' ? '#a9cb88' : flash === c.name ? '#ecdfae' : '#e9e6d2';
-      ctx.fill(p, 'evenodd'); ctx.strokeStyle = '#fbf9f0'; ctx.lineWidth = 0.7; ctx.stroke(p);
-      if (!c.hide) paths.push([p, c]);
+      ctx.fill(path); ctx.stroke(path);
+      if (!c.hide) paths.push([path, c]);
     }
+    // light from the upper left, so it reads as a ball
+    const sh = ctx.createRadialGradient(cx - R * 0.38, cy - R * 0.42, R * 0.05, cx, cy, R);
+    sh.addColorStop(0, 'rgba(255,255,255,.16)'); sh.addColorStop(0.45, 'rgba(255,255,255,0)'); sh.addColorStop(0.85, 'rgba(46,61,47,0)'); sh.addColorStop(1, 'rgba(46,61,47,.09)');
+    ctx.fillStyle = sh; ctx.fillRect(0, 0, w, h);
     ctx.restore();
-    // pins: one per trip, gathered round the country's middle when several share it
-    pins = []; const seen = {};
+    ctx.strokeStyle = 'rgba(46,61,47,.16)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.stroke();
+    // pins: one per trip, gathered round the country's middle when several share it; they fade as they turn away
+    pins = []; const seen = {}, spread = Math.sqrt(Math.min(k, 4));
     for (const t of order(shown())) {
       const c = find(t.country); if (!c) continue;
-      const n = seen[c.name] = (seen[c.name] || 0) + 1; let [x, y] = at(c.lon, c.lat); const r = 4.2 * Math.sqrt(n - 1), ang = (n - 1) * 2.4; x += r * Math.cos(ang); y += r * Math.sin(ang) * 0.7; // a small cluster around the country
+      const n = seen[c.name] = (seen[c.name] || 0) + 1, [bx, by, f] = at(c.lon, c.lat); if (f < 0.06) continue; // round the back
+      const r = 4.2 * spread * Math.sqrt(n - 1), ang = (n - 1) * 2.4, x = bx + r * Math.cos(ang), y = by + r * Math.sin(ang) * 0.7;
+      if (x < -12 || x > w + 12 || y < -4 || y > h + 20) continue; // off the edge of the view
+      ctx.globalAlpha = Math.min(1, f * 4);
       const col = t.been ? PIN.been : PIN.plan;
       ctx.fillStyle = 'rgba(46,61,47,.18)'; ctx.beginPath(); ctx.ellipse(x, y + 1, 4, 1.6, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = col; ctx.strokeStyle = '#fffdf7'; ctx.lineWidth = 2;
@@ -245,6 +315,7 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
       ctx.fillStyle = '#fffdf7'; ctx.beginPath(); ctx.arc(x, y - 9, 2.2, 0, Math.PI * 2); ctx.fill();
       pins.push({ x, y: y - 9, t });
     }
+    ctx.globalAlpha = 1;
   }
   const subline = (t) => (t.src === 'notion'
     ? [t.kind === 'event' ? 'Event' : '', t.note, t.been ? 'Been' : t.status && !/been/i.test(t.status) ? t.status : '', t.month ? monthName(t.month) : ''].filter(Boolean).join(' · ') || 'To visit'
@@ -293,15 +364,64 @@ function open(host, { trips = [], onChange = () => {}, onClose = () => {}, notio
     if (e.target.closest('[data-wm-been]')) { t.been = !t.been; commit(); }
     else if (e.target.closest('[data-wm-del]')) { list = list.filter((x) => x !== t); commit(); }
   });
-  // tap the map: a pin shows its name; a country goes into the search box
+  // spin and zoom: drag with one finger or the mouse, pinch with two (or on a trackpad), double-tap to come closer there
+  const local = (e) => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const ptrs = new Map(); let grab = null, dragged = false, lastTap = null, vel = null;
+  const mid = () => { const p = [...ptrs.values()]; return [p.reduce((s, q) => s + q[0], 0) / p.length, p.reduce((s, q) => s + q[1], 0) / p.length]; };
+  const spanOf = () => { const p = [...ptrs.values()]; return p.length > 1 ? Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) : 0; };
+  const startGrab = () => { grab = { view: { ...view }, c: mid(), d: spanOf(), ll: ptrs.size > 1 ? invert(...mid()) : null }; vel = null; };
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    ptrs.set(e.pointerId, local(e)); cancelAnimationFrame(anim); startGrab(); if (ptrs.size === 1) dragged = false;
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId, local(e));
+    const c = mid(), g = grab, d = spanOf();
+    if (!dragged && ptrs.size < 2 && Math.hypot(c[0] - g.c[0], c[1] - g.c[1]) < 6) return; // still a tap
+    if (!dragged) { dragged = true; try { canvas.setPointerCapture(e.pointerId); } catch {} canvas.classList.add('grabbing'); }
+    const k = Math.min(KMAX, Math.max(1, d && g.d ? g.view.k * d / g.d : g.view.k)), R = geo.R0 * k; // the globe follows the finger
+    const before = view;
+    const base = toward(g.view, g.ll, k);
+    view = { k, lon: base.lon - (c[0] - g.c[0]) / R / RAD, lat: clampLat(base.lat + (c[1] - g.c[1]) / R / RAD) };
+    const now = e.timeStamp; if (vel && now > vel.t) vel = { t: now, lon: (view.lon - before.lon) / (now - vel.t) * 0.6 + vel.lon * 0.4, lat: (view.lat - before.lat) / (now - vel.t) * 0.6 + vel.lat * 0.4 }; else vel = { t: now, lon: 0, lat: 0 };
+    touched = true; tip.hidden = true; redraw();
+  });
+  // let go mid-spin and it keeps turning a little, then slows to a stop
+  function coast() {
+    if (still || !vel || performance.now() - vel.t > 80 || Math.hypot(vel.lon, vel.lat) < 0.004) return;
+    const top = 0.12 / view.k, sp = Math.hypot(vel.lon, vel.lat), cap = sp > top ? top / sp : 1; // a flick turns it a third of the way round at most
+    let vl = vel.lon * cap, vb = vel.lat * cap * 0.5, t0 = performance.now();
+    const step = (now) => { const dt = Math.min(40, now - t0); t0 = now; view = { ...view, lon: view.lon + vl * dt, lat: clampLat(view.lat + vb * dt) };
+      const f = Math.exp(-dt / 320); vl *= f; vb *= f; draw(); if (Math.hypot(vl, vb) > 0.002) anim = requestAnimationFrame(step); };
+    anim = requestAnimationFrame(step);
+  }
+  const lift = (e) => { if (!ptrs.delete(e.pointerId)) return; if (ptrs.size) startGrab(); else { canvas.classList.remove('grabbing'); if (dragged) coast(); } };
+  canvas.addEventListener('pointerup', lift); canvas.addEventListener('pointercancel', lift);
+  canvas.addEventListener('gesturestart', (e) => e.preventDefault()); // Safari: the pinch is the globe's, not the page's
+  // a trackpad pinch (it arrives as ctrl + wheel) zooms; a plain scroll still scrolls the sheet
+  canvas.addEventListener('wheel', (e) => { if (!e.ctrlKey && !e.metaKey) return; e.preventDefault(); touched = true; const k = Math.min(KMAX, Math.max(1, view.k * Math.exp(-e.deltaY * 0.012))); glideTo(toward(view, invert(...local(e)), k), false); }, { passive: false });
+  // the keyboard: arrows turn it, + and − zoom, 0 shows all our places
+  canvas.addEventListener('keydown', (e) => {
+    const step = 12 / view.k, turn = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, step], ArrowDown: [0, -step] }[e.key];
+    if (turn) { e.preventDefault(); touched = true; glideTo({ ...view, lon: view.lon + turn[0], lat: view.lat + turn[1] }); }
+    else if (e.key === '+' || e.key === '=') { touched = true; zoomTo(view.k * 2); } else if (e.key === '-') { touched = true; zoomTo(view.k / 2); } else if (e.key === '0') glideTo(fitView());
+  });
+  host.querySelector('.wm-zoom').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-wm-zoom]'); if (!b) return; touched = true;
+    const z = b.dataset.wmZoom; z === 'fit' ? glideTo(fitView()) : zoomTo(view.k * (z === 'in' ? 2 : 0.5));
+  });
+  // tap the globe: a pin shows its name; a country goes into the search box; a second tap close by turns there and comes closer
   canvas.addEventListener('click', (e) => {
+    if (dragged) { dragged = false; return; } // that was a spin, not a tap
     const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    const pin = pins.find((p) => Math.hypot(p.x - x, p.y - y) < 11);
-    if (pin) { tip.textContent = `${pin.t.place ? `${pin.t.place}, ` : ''}${pin.t.country} · ${pin.t.been ? 'been' : pin.t.src === 'notion' && !pin.t.month ? 'to visit' : monthName(pin.t.month)}`; tip.style.left = `${pin.x}px`; tip.style.top = `${pin.y - 12}px`; tip.hidden = false; return; }
-    tip.hidden = true;
-    const ctx = canvas.getContext('2d'); ctx.setTransform(1, 0, 0, 1, 0, 0); const dpr = canvas.width / r.width;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const hit = paths.find(([p]) => ctx.isPointInPath(p, x * dpr, y * dpr, 'evenodd'));
+    if (lastTap && e.timeStamp - lastTap.t < 320 && Math.hypot(lastTap.x - x, lastTap.y - y) < 30) { lastTap = null; const ll = invert(x, y); if (ll) { touched = true; glideTo({ lon: ll[0], lat: ll[1], k: view.k * 2 }); } return; }
+    lastTap = { t: e.timeStamp, x, y };
+    const pin = pins.find((q) => Math.hypot(q.x - x, q.y - y) < 12);
+    if (pin) { tip.textContent = `${pin.t.place ? `${pin.t.place}, ` : ''}${pin.t.country} · ${pin.t.been ? 'been' : pin.t.src === 'notion' && !pin.t.month ? 'to visit' : monthName(pin.t.month)}`; tip.hidden = false; const half = tip.offsetWidth / 2 + 4, box = tip.parentElement.clientWidth; // kept inside the box near the edges
+      tip.style.left = `${Math.max(half, Math.min(box - half, pin.x + canvas.offsetLeft))}px`; tip.style.top = `${pin.y + canvas.offsetTop - 12}px`; return; }
+    tip.hidden = true; if (!invert(x, y)) return; // the paper round the globe
+    const ctx = canvas.getContext('2d'), dpr = canvas.width / r.width; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const hit = paths.find(([q]) => ctx.isPointInPath(q, x * dpr, y * dpr));
     if (hit) { flash = hit[1].name; draw(); pick(hit[1].name); }
   });
   const onKey = (e) => { if (e.key === 'Escape') close(); };

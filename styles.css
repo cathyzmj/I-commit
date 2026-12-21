@@ -1671,13 +1671,21 @@ body.night .five-catch .btn { background: rgba(255, 255, 255, .1); }
 
 /* Our Tree: the world map opened from the travel island, with a link to the couple's travel page in Notion */
   /* the world-map sheet, in the garden's cream card style */
-  .sheet.wm, body.night .sheet.wm { background: #fffdf7; color: #2e3d2f; font-family: Calibri, ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif; max-width: 680px; padding-top: 16px; }
+  .sheet.wm, body.night .sheet.wm { background: #fffdf7; color: #2e3d2f; font-family: Calibri, ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif; max-width: 960px; max-height: 94vh; padding-top: 16px; }
   .wm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
   .wm-head h2 { margin: 0; font-size: 21px; font-weight: 800; }
   .wm-count { margin: 2px 0 0; font-size: 13.5px; font-weight: 700; color: #6f8f55; }
   .wm-x { border: 0; background: #e8efdf; width: 34px; height: 34px; border-radius: 11px; font-weight: 800; color: #2e3d2f; cursor: pointer; flex: none; }
   .wm-map { position: relative; border-radius: 16px; overflow: hidden; background: #f4f1e4; padding: 6px; }
-  .wm-map canvas { display: block; width: 100%; cursor: pointer; }
+  .wm-map canvas { display: block; width: 100%; cursor: grab; border-radius: 11px; touch-action: none; -webkit-user-select: none; user-select: none; }
+  .wm-map canvas.grabbing { cursor: grabbing; } .wm-map canvas:focus-visible { outline: 2px solid #6f8f55; outline-offset: 2px; }
+  .wm-zoom { position: absolute; right: 14px; bottom: 14px; display: flex; flex-direction: column; border-radius: 12px; background: #fffdf7; box-shadow: 0 2px 0 #e6dec9, 0 8px 18px -10px rgba(46, 61, 47, .5); overflow: hidden; }
+  .wm-zoom button { width: 36px; height: 36px; border: 0; background: none; color: #2e3d2f; font: 800 20px/1 system-ui, sans-serif; cursor: pointer; display: grid; place-items: center; padding: 0; }
+  .wm-zoom button + button { border-top: 1px solid #eee8d6; }
+  .wm-zoom button:hover:not(:disabled) { background: #e8efdf; }
+  .wm-zoom button:disabled { color: #c3c9bb; cursor: default; }
+  .wm-zoom svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  @media (max-width: 560px) { .wm-map { margin: 0 -10px; padding: 4px; border-radius: 14px; } .wm-zoom { right: 10px; bottom: 10px; } .wm-zoom button { width: 31px; height: 31px; font-size: 18px; } .wm-zoom svg { width: 15px; height: 15px; } }
   .wm-tip { position: absolute; transform: translate(-50%, -100%); background: #2e3d2f; color: #fffdf7; font-size: 12.5px; font-weight: 700; padding: 4px 9px; border-radius: 9px; white-space: nowrap; pointer-events: none; }
   .wm-add { display: grid; gap: 8px; margin: 12px 0 6px; }
   .wm-add input { width: 100%; background: #fff; border-color: #e6dec9; color: #2e3d2f; }
