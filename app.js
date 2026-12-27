@@ -461,7 +461,7 @@ function countLabel(it, n) {
 }
 
 // ---------- Routing ----------
-// #/home (the donut, where the app opens)  #/plan (this week)  #/reminders  #/today  #/cal  #/routine (was #/week)  #/academics  #/academics/<course id>  #/apps  #/buddy  #/gallery  #/gallery/<id>[/edit]  #/commitments  #/c/<id>  #/c/<id>/edit  #/new/<freq>
+// #/home (the donut, where the app opens)  #/plan (this week)  #/reminders  #/today  #/cal  #/routine (was #/week)  #/academics  #/academics/<course id>[/week]  #/apps  #/buddy  #/gallery  #/gallery/<id>[/edit]  #/commitments  #/c/<id>  #/c/<id>/edit  #/new/<freq>
 function parseHash() {
   const [a, b, c] = location.hash.replace(/^#\/?/, '').split('/');
   if (a === 'c' && b) return { tab: 'commitments', id: b, edit: c === 'edit' };
@@ -474,7 +474,7 @@ function parseHash() {
   if (a === 'new') return { tab: 'commitments', id: 'new', edit: true, freq: FREQS.includes(b) ? b : 'daily' };
   if (a === 'week' || a === 'knowledge' || a === 'tests') return { tab: 'routine' };
   if (a === 'today' || a === 'board') return { tab: 'plan' };
-  if (a === 'academics') return /^\d+$/.test(b || '') ? { tab: 'academics', page: 'course', courseId: +b } : { tab: 'academics' };
+  if (a === 'academics') return /^\d+$/.test(b || '') ? { tab: 'academics', page: c === 'week' ? 'week-edit' : 'course', courseId: +b } : { tab: 'academics' };
   if (a === 'puzzle') return { tab: 'plan', page: 'puzzle' };
   if (a === 'gallery' && b) return { tab: 'gallery', page: b === 'new' || c === 'edit' ? 'project-edit' : 'project', projId: b };
   if (a === 'join') return { tab: 'buddy', invite: /^[a-z0-9]{10}$/i.test(b || '') ? b.toLowerCase() : '' };
@@ -532,6 +532,7 @@ function render() {
   else if (route.page === 'review') html = reviewPageHtml();
   else if (route.page === 'project') html = projectPageHtml();
   else if (route.page === 'course') html = courseHtml();
+  else if (route.page === 'week-edit') html = weekSetupHtml();
   else if (route.page === 'puzzle') html = puzzlePageHtml();
   else if (route.page === 'project-edit') html = projectEditHtml();
   else if (route.id && route.edit) html = editPageHtml();
@@ -556,7 +557,7 @@ function render() {
   fillSideSections();
   if (route.page === 'puzzle') layoutPuzzle();
   document.body.classList.toggle('gardening', route.tab === 'buddy');
-  document.body.dataset.area = route.page === 'course' ? 'academics' : route.page === 'project' || route.page === 'project-edit' ? 'gallery'
+  document.body.dataset.area = route.page === 'course' || route.page === 'week-edit' ? 'academics' : route.page === 'project' || route.page === 'project-edit' ? 'gallery'
     : route.id || route.page ? '' : (HOME_AREAS.find((a) => a.tabs.includes(route.tab)) || {}).key || '';
   if (fiveJump && document.getElementById('fiveCard')) { fiveJump = false; setTimeout(goToFive, 80); }
   layoutGarden();
@@ -5127,7 +5128,7 @@ function acadSaveCache() {
 })();
 function acadReset() {
   Object.assign(acad, { conn: null, name: '', courses: null, error: '', expired: false, dbMissing: false, at: 0, failAt: 0 });
-  acad.contents.clear(); acad.errors.clear(); acad.progress.clear(); acad.tracked.clear(); acad.notes.clear(); acad.kinds.clear(); acad.lanes.clear(); acad.offsets.clear(); acad.lpw.clear();
+  acad.contents.clear(); acad.errors.clear(); acad.progress.clear(); acad.tracked.clear(); acad.notes.clear(); acad.kinds.clear(); acad.lanes.clear(); acad.offsets.clear(); acad.lpw.clear(); acadDraft = null;
   try { localStorage.removeItem('acadCache'); } catch {}
 }
 const rerenderAcad = () => { if (['academics', 'today', 'plan', 'home'].includes(route.tab) && !sheetCtx && !typing() && !wDrag) render(); };
@@ -5192,111 +5193,25 @@ function acadEnsure() { if (acad.conn === true && !acad.loading) acadLoad(); }
 const termWeek = () => Math.floor((parseISO(todayISO()) - parseISO(acad.termStart)) / (7 * 864e5)) + 1; // <= 0 before term
 const acadKeyOf = (cid) => ACAD_KEYS[Math.max(0, (acad.courses || []).findIndex((c) => c.id === cid)) % ACAD_KEYS.length];
 const acadColor = (cid) => PROJ_COLORS[acadKeyOf(cid)];
-// Each week's items fall into lanes: Reading, Lecture, Problem set & quiz (and Other). They're sorted
-// by what Moodle calls them, and you can move any item (the choice is remembered for the course).
-const LANES = [['reading', 'Reading'], ['lecture', 'Lecture'], ['practice', 'Problem sets'], ['other', 'Other']];
-const LANE_NAME = Object.fromEntries(LANES);
-const LANE_SHORT = { reading: 'Reading', lecture: 'Lecture', practice: 'Problems', other: 'Other' };
-// Sorting an item into a lane uses everything Moodle tells us: the item's title, its type, its file names
-// and types (Stata .do/.dta files are workshop work, slides and recordings are lecture), and then the
-// week's own title or description as a hint for items that say nothing themselves.
-const RE_PRACTICE = /problems?\b|exercises?|quiz|homework|\bhw ?\d|worksheets?|work sheets?|assignments?|formative|summative|past papers?|mock|\bpsets?\b|\bps ?\d|tutorials?|workshops?|\blabs?\b|practicals?|stata|\bpython\b|\br ?studio\b|replication|solutions?|answers?|answer key|example sheets?|question sheets?|\bquestions?\b|problem class|coursework|\bcw ?\d|\bdata ?sets?\b|\bdo[- ]?files?\b/i;
-const RE_LECTURE = /lectures?|\blec\b|\blec ?\d|\bl\d{1,2}\b|slides?|slide deck|recordings?|panopto|echo ?360|videos?|webinar|podcast|presentations?|powerpoint|\bppt|screencast|lecture notes?/i;
-const RE_READING = /\bread|chapters?|\bch\.? ?\d|articles?|\bpapers?\b|textbook|journal|case study|essay|\bbooks?\b|references?|bibliography|extracts?|\bnotes? on\b/i;
-const EXT_PRACTICE = new Set(['do', 'dta', 'ado', 'r', 'rmd', 'py', 'ipynb', 'csv', 'sav', 'xlsx', 'xls', 'sas', 'm']);
-const EXT_LECTURE = new Set(['pptx', 'ppt', 'key', 'mp4', 'm4a', 'mp3', 'mov', 'm4v', 'webm']);
-const fileExts = (i) => (i.files || []).map((f) => ((String(f.name || '').match(/\.([a-z0-9]{1,5})$/i) || [])[1] || '').toLowerCase()).filter(Boolean);
-const fileNames = (i) => (i.files || []).map((f) => f.name || '').join(' ');
-function laneFromText(t) {
-  t = String(t || '').replace(/reading[- ]week/gi, ' '); // a break, not reading material
-  if (RE_PRACTICE.test(t)) return 'practice';
-  if (RE_LECTURE.test(t)) return 'lecture';
-  if (RE_READING.test(t)) return 'reading';
-  return null;
-}
-function autoLane(i) {
-  const name = String(i.name || '').toLowerCase(), exts = fileExts(i), files = fileNames(i).toLowerCase();
-  if (['assign', 'quiz', 'workshop'].includes(i.type)) return 'practice';
-  if (i.type === 'kalvidres' || i.type === 'panopto') return 'lecture';
-  if (i.type === 'lti') return /read|list|leganto|talis|reference|bibliograph/.test(name) ? 'reading' : /lectur|record|panopto|echo|video|capture|replay/.test(name) ? 'lecture' : 'other'; // an external tool: recordings, a reading list, a discussion board…
-  const byName = laneFromText(name);              // what the item calls itself wins
-  if (byName) return byName;
-  if (exts.some((e) => EXT_PRACTICE.has(e))) return 'practice';
-  if (exts.some((e) => EXT_LECTURE.has(e))) return 'lecture';
-  const byFile = laneFromText(files);             // then what its files are called
-  if (byFile) return byFile;
-  if (['url', 'book'].includes(i.type)) return 'reading';
-  if ((i.files || []).some((f) => /^(video|audio)\//.test(f.type || ''))) return 'lecture';
-  return i.hint || 'other';                       // finally, what the week says it is about
-}
-// "Week 2: Stata workshop" / a description that says "problem set": unlabelled items in that week follow it.
-const weekHint = (s) => laneFromText(`${s.name || ''}`.toLowerCase().replace(/^\s*(?:weeks?|lectures?|topics?|sessions?)?\s*\d+\s*[:.)\-–—]?\s*/i, ''));
-function laneOf(i) {
-  const o = (acad.lanes.get(i.courseId) || {})[i.id];
-  return o && LANE_NAME[o] ? o : autoLane(i);
-}
-// Some courses group Moodle by TYPE ("Lectures", "Problem sets", "Stata Workshops") and put the week in each
-// item's own title ("Lecture 3 2026", "Problem set 2"). Then every item goes to the week its title names.
-const RE_ITEM_WEEK = /\b(?:weeks?|lectures?|lec|class(?:es)?|seminars?|sessions?|workshops?|tutorials?|labs?|problem sets?|problem sheets?|problems?|psets?|ps|assignments?|homework|hw|quiz(?:zes)?|exercises?|topics?|units?)\s*#?\s*(\d{1,2})(?!\d)|\b[LW](\d{1,2})\b(?![\d.])/i;
-const RE_ITEM_LECTURE = /\blectures?\b|\blec\b|\bL\d/i;
-function numberInName(i) {
-  for (const t of [i.name, ...(i.files || []).map((f) => String(f.name || '').replace(/\.[a-z0-9]{1,5}$/i, '').replace(/[_-]+/g, ' '))]) {
-    const m = RE_ITEM_WEEK.exec(String(t || ''));
-    if (m) return { n: +(m[1] || m[2]), lecture: RE_ITEM_LECTURE.test(t), workshop: /workshop/i.test(t), explicitWeek: /\bweeks?\s*#?\s*\d/i.test(t) };
-  }
-  return null;
-}
-// "Stata Workshops will be on Friday in weeks 1, 2, 4, 6, and 9": workshop 3 is the third of those, week 4.
-function parseWeekList(text) {
-  const m = /weeks?\s+(\d{1,2}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)\d{1,2})+)/i.exec(String(text || ''));
-  return m ? m[1].match(/\d{1,2}/g).map(Number) : null;
-}
-function itemWeeks(data, lpwSetting) {
-  const found = data.sections.map((s) => ({ s, list: parseWeekList(s.summary), its: s.items.map((i) => ({ i, k: numberInName(i) })) }));
-  const maxLecture = Math.max(0, ...found.flatMap((f) => f.its.filter((x) => x.k && x.k.lecture && !x.k.explicitWeek).map((x) => x.k.n)));
-  const lpw = lpwSetting || Math.max(1, Math.ceil(maxLecture / 10)); // lectures per week, if not set: ~10 teaching weeks
-  const out = new Map();
-  for (const f of found) for (const { i, k } of f.its) {
-    let w = null;
-    if (k) {
-      if (k.explicitWeek) w = k.n;
-      else if (k.lecture) w = Math.ceil(k.n / lpw);
-      else if (k.workshop && f.list && f.list[k.n - 1]) w = f.list[k.n - 1];
-      else w = k.n;
-    }
-    out.set(i.id, w && w >= 1 && w <= 52 ? w : null);
-  }
-  return { weeks: out, lpw, auto: !lpwSetting, maxLecture };
-}
-// What an item is called, with its numbers taken out, so "Problem set 3" and "Problem set 4" are alike.
-const itemPattern = (name) => String(name || '').toLowerCase().replace(/\b(?:weeks?|wk|w)\s*\d+\b/g, ' ').replace(/\d+/g, '#').replace(/[^a-z#]+/g, ' ').trim();
-// "Qualitative" courses (essays, cases) treat the reading as part of the week; for "quantitative" ones it's
-// optional, so it isn't counted when working out how far behind you are.
-const acadKind = (cid) => acad.kinds.get(cid) || 'quant';
+// Each week's items fall into the course's parts (Lectures, Problem sets…), which you choose on the "Set up
+// your week" page: arrange one week as an example, and studyplan.js sorts every other week the same way.
+// The plan is kept with the course's lanes in Supabase, under _plan. Anything outside your parts is "Other".
+// Until you set a course up it has the usual three; there, an earlier "reading counts" choice still applies.
+const acadPlanOf = (cid) => StudyPlan.cleanPlan((acad.lanes.get(cid) || {})._plan)
+  || StudyPlan.defaultPlan({ readingCounts: acad.kinds.get(cid) === 'qual', lecturesPerWeek: acad.lpw.get(cid) || 0 });
+const OTHER_PART = { id: StudyPlan.OTHER, name: 'Other' };
 // "Week 4: Consumer choice" / "2. Demand" / "Lecture 3 - Costs" -> the topic without its numbering.
 const acadTopicOf = (name) => String(name || '').replace(/^\s*(?:(?:weeks?|lectures?|topics?|sessions?|units?|modules?|chapters?|parts?|seminars?|classes|class|w)\s*[.#]?\s*\d{1,2}|\d{1,2})\s*[:.)\-–—]?\s*/i, '').trim();
 const ACAD_TEST_RE = /\b(tests?|quiz(?:zes)?|assessments?|exams?|examinations?|mock|past papers?)\b/i; // same idea as the server's TEST_RE
-const LANE_ORDER = ['reading', 'lecture', 'practice', 'other']; // the rows of a week, top to bottom (after the topic)
-const countsFor = (i) => !(acadKind(i.courseId) === 'quant' && i.lane === 'reading');
+const countsFor = (i) => i.counts;
 const acadDone = (i) => acad.progress.has(i.id) || i.moodleDone;
 function acadCourse(cid) {
   const data = acad.contents.get(cid), meta = (acad.courses || []).find((c) => c.id === cid);
   if (!data || !meta) return null;
-  const cur = termWeek(), off = acad.offsets.get(cid) || 0;
-  // Do the sections carry weeks (Week 3 / 3. Demand)? If none does, check whether the items' own titles do.
-  const guessed = data.sections.some((s) => s.week != null && s.weekFrom === 'order');
-  let byItem = null;
-  if (guessed) {
-    const probe = itemWeeks(data, acad.lpw.get(cid) || 0), known = [...probe.weeks.values()].filter((w) => w != null);
-    if (known.length >= 3 && new Set(known).size >= 2) byItem = probe;
-  }
-  const bump = (w) => (w == null ? null : w + off);
-  const weekOfSec = (s) => (byItem ? null : s.week == null ? null : s.week + off);
-  const items = data.sections.flatMap((s, si) => s.items.map((i, ii) => {
-    const it = { ...i, week: byItem ? bump(byItem.weeks.get(i.id)) : weekOfSec(s), section: s.name, courseId: cid, order: si * 1000 + ii, hint: weekHint(s) };
-    it.lane = laneOf(it);
-    return it;
-  }));
+  const cur = termWeek(), off = acad.offsets.get(cid) || 0, plan = acadPlanOf(cid), rows = [...plan.parts, OTHER_PART];
+  const sorted = StudyPlan.arrange(data.sections, { plan, lanes: acad.lanes.get(cid) || {}, offset: off }), { guessed, byItem, secWeeks } = sorted;
+  const partOf = new Map(rows.map((p) => [p.id, p]));
+  const items = sorted.items.map((i) => ({ ...i, courseId: cid, part: partOf.get(i.lane).name, counts: i.lane === OTHER_PART.id ? !plan.saved : partOf.get(i.lane).counts }));
   const weekly = items.filter((i) => i.week != null), counted = weekly.filter(countsFor);
   const past = counted.filter((i) => i.week < cur && !acadDone(i)).sort((a, b) => a.week - b.week || a.order - b.order);
   const now = counted.filter((i) => i.week === cur && !acadDone(i)).sort((a, b) => a.order - b.order);
@@ -5304,32 +5219,29 @@ function acadCourse(cid) {
   const behind = past.length ? cur - past[0].week : 0;
   // one entry per week, with its items split into lanes
   const byWeek = new Map();
-  if (byItem) {
-    for (const i of weekly) (byWeek.get(i.week) || byWeek.set(i.week, { week: i.week, topic: '', summary: '', items: [] }).get(i.week)).items.push(i);
-  } else {
-    for (const s of data.sections) {
-      const wk = weekOfSec(s);
-      if (wk == null) continue;
-      const w = byWeek.get(wk) || byWeek.set(wk, { week: wk, topic: '', summary: '', items: [] }).get(wk);
-      if (!w.topic) w.topic = acadTopicOf(s.name);
-      if (!w.summary && s.summary) w.summary = s.summary;
-      for (const i of items.filter((x) => x.section === s.name && x.week === wk)) if (!w.items.includes(i)) w.items.push(i);
-    }
+  const weekAt = (wk) => byWeek.get(wk) || byWeek.set(wk, { week: wk, topic: '', summary: '', items: [] }).get(wk);
+  for (const s of data.sections) {
+    const wk = secWeeks.get(s.id);
+    if (wk == null) continue;
+    const w = weekAt(wk);
+    if (!w.topic) w.topic = acadTopicOf(s.name);
+    if (!w.summary && s.summary) w.summary = s.summary;
   }
+  for (const i of weekly) weekAt(i.week).items.push(i);
   const weeks = [...byWeek.values()].sort((a, b) => a.week - b.week).map((w) => {
     if (!w.topic && w.summary) { // a section titled just "Week 3": its description holds the topic
       const [first, ...rest] = w.summary.split('\n');
       w = { ...w, topic: first.slice(0, 100), summary: rest.join('\n').trim() };
     }
     w.items.sort((a, b) => a.order - b.order);
-    const lanes = Object.fromEntries(LANES.map(([k]) => [k, w.items.filter((i) => i.lane === k)]));
+    const lanes = Object.fromEntries(rows.map((p) => [p.id, w.items.filter((i) => i.lane === p.id)]));
     const left = w.items.filter((i) => countsFor(i) && !acadDone(i)).length;
     return { ...w, lanes, left, state: !w.items.length ? 'empty' : left === 0 ? 'full' : w.week < cur ? 'late' : w.week === cur ? 'now' : 'ahead' };
   });
   // a section for tests/assessment gets its own card; everything else outside the weeks is Course info
   const isTest = (i) => i.week == null && ACAD_TEST_RE.test(i.section);
   const tests = items.filter(isTest), info = items.filter((i) => i.week == null && !isTest(i));
-  return { meta, cur, items, weekly, weeks, info, tests, guessed, byItem: !!byItem, lpw: byItem ? byItem.lpw : 0, lpwAuto: byItem ? byItem.auto : true, maxLecture: byItem ? byItem.maxLecture : 0,
+  return { meta, cur, plan, rows, items, weekly, weeks, info, tests, guessed, byItem,
     offset: off, catchUp: past, thisWeek: now, behind, next: past[0] || now[0] || null,
     doneSoFar: due.filter(acadDone).length, totalSoFar: due.length, done: items.filter(acadDone).length, sections: data.sections };
 }
@@ -5357,25 +5269,24 @@ function acadItemHtml(i, { inWeek = false } = {}) {
   </div>`;
 }
 
-// ---- the week board: one block per week, with Reading, Lecture and Problem set & quiz side by side
+// ---- the week board: one block per week, with a row for each of the course's parts
 const acadWeekKey = (c, w) => `${c.meta.id}:w${w.week}`;
 function acadWeekOpen(c, w) {
   const k = acadWeekKey(c, w);
   return acadOpenWeeks.has(k) ? acadOpenWeeks.get(k) : w.week === c.cur || w.state === 'late';
 }
-// A week's rows: the topic, then Reading, Lecture and Problem sets (Other only if there is something).
+// A week's rows: the topic, then the course's parts (Other only if there is something).
 const acadWeekDates = (week) => { const a = addDaysISO(acad.termStart, (week - 1) * 7); return shortRange(a, addDaysISO(a, 6)); };
-function acadLaneHtml(c, w, lane) {
-  const its = w.lanes[lane];
-  if (!its.length && lane === 'other') return '';
-  const done = its.filter(acadDone).length, optional = acadKind(c.meta.id) === 'quant' && lane === 'reading';
+function acadLaneHtml(c, w, part) {
+  const lane = part.id, its = w.lanes[lane];
+  if (!its.length && lane === OTHER_PART.id) return '';
+  const done = its.filter(acadDone).length, optional = lane !== OTHER_PART.id && !part.counts;
   const canAll = its.length > 1 && its.some((i) => !acadDone(i) || acad.progress.has(i.id));
   const allDone = its.length > 0 && done === its.length;
-  const none = { reading: 'No reading posted', lecture: 'No lecture posted yet', practice: 'No problem set posted', other: '' }[lane];
   return `<div class="arow">
-    <div class="arow-l"><b>${LANE_NAME[lane]}</b>${its.length ? `<small>${done}/${its.length}${optional ? ' · optional' : ''}</small>` : ''}
+    <div class="arow-l"><b>${escapeHtml(part.name)}</b>${its.length ? `<small>${done}/${its.length}${optional ? ' · optional' : ''}</small>` : ''}
       ${canAll ? `<button class="mini-btn ghost" data-act="acad-lane-all" data-course="${c.meta.id}" data-week="${w.week}" data-lane="${lane}">${allDone ? 'Untick all' : 'Tick all'}</button>` : ''}</div>
-    <div class="arow-b">${its.length ? its.map((i) => acadItemHtml(i, { inWeek: true })).join('') : `<p class="arow-none">${none}</p>`}</div></div>`;
+    <div class="arow-b">${its.length ? its.map((i) => acadItemHtml(i, { inWeek: true })).join('') : `<p class="arow-none">Nothing posted yet</p>`}</div></div>`;
 }
 function acadTopicRow(c, w) {
   const text = w.summary && w.summary.toLowerCase() !== w.topic.toLowerCase() ? w.summary : '';
@@ -5385,15 +5296,15 @@ function acadTopicRow(c, w) {
 }
 function acadWeekHtml(c, w) {
   const open = acadWeekOpen(c, w);
-  const chips = LANE_ORDER.filter((l) => w.lanes[l].length).map((l) => {
-    const n = w.lanes[l].length, d = w.lanes[l].filter(acadDone).length;
-    return `<span class="alchip ${d === n ? 'full' : ''}">${LANE_SHORT[l]} ${d}/${n}</span>`;
+  const chips = c.rows.filter((p) => w.lanes[p.id].length).map((p) => {
+    const n = w.lanes[p.id].length, d = w.lanes[p.id].filter(acadDone).length;
+    return `<span class="alchip ${d === n ? 'full' : ''}">${escapeHtml(p.name)} ${d}/${n}</span>`;
   }).join('');
   return `<details class="aweek ${w.state}" data-asec="${acadWeekKey(c, w)}" ${open ? 'open' : ''}>
     <summary><span class="aweek-t"><b>Week ${w.week}</b><small>${acadWeekDates(w.week)}</small>
       ${w.week === c.cur ? '<span class="atw-here">this week</span>' : w.state === 'late' ? '<span class="atw-late">behind</span>' : ''}${w.topic ? `<span class="aweek-topic">${escapeHtml(w.topic)}</span>` : ''}</span>
       <span class="aweek-chips">${chips || '<span class="alchip">Nothing posted yet</span>'}</span></summary>
-    <div class="arows">${acadTopicRow(c, w)}${LANE_ORDER.map((l) => acadLaneHtml(c, w, l)).join('')}</div>
+    <div class="arows">${acadTopicRow(c, w)}${c.rows.map((p) => acadLaneHtml(c, w, p)).join('')}</div>
   </details>`;
 }
 
@@ -5470,13 +5381,13 @@ function courseHtml() {
   if (!c) return header + `<section class="card"><p class="muted pad">${escapeHtml(acad.errors.get(meta.id) || (acad.tracked.has(meta.id) ? 'Loading…' : 'This course isn’t tracked. Choose it on the Academics page.'))}</p></section>`;
   const done = c.items.filter(acadDone).length;
   const g = acadGroups(c), cid = meta.id;
-  const how = c.byItem ? `Moodle groups this course by type (Lectures, Problem sets…), so each item is placed in the week its title names, e.g. “Problem set 3” in week 3${c.maxLecture > 10 || c.lpw > 1 ? `. Lectures are numbered across the term (there are ${c.maxLecture}), so ${c.lpw} a week ${c.lpwAuto ? 'is assumed' : 'is your setting'}: lectures 1 and 2 are week 1. Change it in Settings` : ''}. Items without a week in their title are under Course info.`
+  const how = c.byItem ? 'Moodle groups this course by type (Lectures, Problem sets…), so each item goes in the week its title names, e.g. “Problem set 3” in week 3. If that’s wrong, set up your week: say how many there are a week, and they’re counted through in order. Items without a week are under Course info.'
     : c.guessed ? `This course’s Moodle page doesn’t number its weeks, so they follow the order of its sections (the first section is week ${1 + c.offset}). Wrong? Change where the course starts in Settings.` : '';
   // left: the week overview; middle: what to do now; right: reference, every part folded until opened
   const side = `<aside class="card acside" data-section="Overview">
     <b class="acs-name">${escapeHtml(meta.shortname || meta.fullname)}</b><small class="acs-full">${escapeHtml(meta.fullname)}</small>
     <span class="achip ${st.cls}">${escapeHtml(st.text)}</span>
-    <div class="acs-prog"><b>${c.items.length ? Math.round((done / c.items.length) * 100) : 0}%</b><span>${done} of ${c.items.length} done · ${acadKind(cid) === 'qual' ? 'reading counts' : 'reading optional'}</span>
+    <div class="acs-prog"><b>${c.items.length ? Math.round((done / c.items.length) * 100) : 0}%</b><span>${done} of ${c.items.length} done</span>
       <i class="abar"><i style="width:${c.items.length ? (done / c.items.length) * 100 : 0}%"></i></i></div>
     ${c.weeks.length ? `<ol class="acs-weeks">${c.weeks.map((w) => {
       const n = w.items.length, d = w.items.filter(acadDone).length;
@@ -5486,14 +5397,16 @@ function courseHtml() {
     <div class="acs-links"><a href="${escapeHtml(`${acad.site || 'https://moodle.lse.ac.uk'}/course/view.php?id=${cid}`)}" target="_blank" rel="noopener">Moodle page ↗</a>
       ${notes ? `<a href="${escapeHtml(notes)}" target="_blank" rel="noopener">Notes ↗</a>` : '<button data-act="acad-course-settings">+ Notes link</button>'}
       <button data-act="acad-plan" data-course="${cid}">＋ Add to my plan</button>
+      <a href="#/academics/${cid}/week">Set up your week</a>
       <button data-act="acad-course-settings">Settings</button></div>
     ${how ? `<details class="ainfo"><summary>ⓘ How the weeks are worked out</summary><p>${escapeHtml(how)}</p></details>` : ''}
   </aside>`;
   const weekCard = (title, list, hint) => `<section class="card" data-section="${title}"><div class="card-head"><h2>${title}</h2>${hint ? `<span class="hint">${hint}</span>` : ''}</div>${list.map((w) => acadWeekHtml(c, w)).join('')}</section>`;
   const main = `<div class="acmain">
+    ${!c.plan.saved && c.items.length ? `<section class="card asetup"><div><b>Make this course’s week yours</b><p class="small muted">Arrange one week as an example, and the other weeks are sorted the same way.</p></div><a class="btn primary" href="#/academics/${cid}/week">Set up your week</a></section>` : ''}
     ${g.now.length ? weekCard('This week', g.now, `Week ${c.cur} · ${acadWeekDates(c.cur)}`) : ''}
     ${g.catchUp.length ? weekCard('Catch up', g.catchUp, `${c.catchUp.length} item${c.catchUp.length === 1 ? '' : 's'}, oldest first`) : ''}
-    ${!g.now.length && !g.catchUp.length ? `<section class="card empty"><p><b>${c.weeks.length ? 'Nothing to do right now' : 'No weeks found'}</b></p><p class="small muted">${c.weeks.length ? 'You’re up to date. Coming up has the next weeks.' : 'This course doesn’t label anything by week, so everything is under Course info.'}</p></section>` : ''}
+    ${!g.now.length && !g.catchUp.length ? `<section class="card empty"><p><b>${c.plan.skip.includes(c.cur) ? 'No classes this week' : c.weeks.length ? 'Nothing to do right now' : 'No weeks found'}</b></p><p class="small muted">${c.weeks.length ? 'You’re up to date. Coming up has the next weeks.' : 'This course doesn’t label anything by week, so everything is under Course info.'}</p></section>` : ''}
   </div>`;
   const tests = c.tests.length ? c.tests.map((i) => acadItemHtml(i)).join('') : '';
   const info = c.info.length ? c.info.map((i) => acadItemHtml(i)).join('') : '';
@@ -5515,6 +5428,150 @@ function acadGroups(c) {
 const acadRefOpen = new Map();
 const acadFold = (cid, key, title, hint, body) => `<details class="card afold" data-afold="${cid}:${key}" ${acadRefOpen.get(`${cid}:${key}`) ? 'open' : ''}>
   <summary><h2>${title}</h2>${hint ? `<span class="hint">${escapeHtml(hint)}</span>` : ''}</summary><div class="afold-b">${body}</div></details>`;
+
+
+// ---- "Set up your week": one example week, arranged by hand, that the rest of the term follows.
+// Edits stay in acadDraft (even if you leave the page) until you press Save.
+let acadDraft = null; // { cid, plan, lanes, pick, q, open }
+function acadDraftOf(cid, sections) {
+  if (acadDraft && acadDraft.cid === cid) return acadDraft;
+  const plan = acadPlanOf(cid), { _plan, ...lanes } = acad.lanes.get(cid) || {};
+  if (!plan.week) { // start from the first week that has something in it
+    const wks = StudyPlan.arrange(sections, { plan, lanes, offset: acad.offsets.get(cid) || 0 }).items.map((i) => i.week).filter((w) => w != null);
+    plan.week = wks.length ? Math.min(...wks) : 1;
+  }
+  return (acadDraft = { cid, plan, lanes, pick: null, q: '', open: new Map() });
+}
+const WEEK_PRESETS = [['lecture', 'practice'], ['reading', 'lecture', 'practice']];
+const presetName = (ids) => ids.map((k) => StudyPlan.PRESET[k]).join(' + ');
+// An item you can drag (or tap to pick up, then tap a part).
+function wkChip(i, note = '') {
+  const on = acadDraft.pick === i.id;
+  return `<div class="wkchip ${on ? 'picked' : ''}" data-wdrag="acad:${i.id}" data-act="wk-pick" data-id="${i.id}" role="button" tabindex="0" aria-pressed="${on}">
+    <i class="wkgrip" aria-hidden="true">⠿</i><span class="wname">${escapeHtml(i.name)}</span>${note ? `<small>${escapeHtml(note)}</small>` : ''}</div>`;
+}
+function wkTrayHtml(d, items, sections) {
+  const { plan } = d, nameOf = new Map(plan.parts.map((p) => [p.id, p.name])), q = d.q.trim().toLowerCase();
+  const out = items.filter((i) => !(i.week === plan.week && nameOf.has(i.lane)) && (!q || `${i.name} ${i.section}`.toLowerCase().includes(q)));
+  const few = items.length <= 30;
+  return sections.map((s) => {
+    const its = out.filter((i) => i.sid === s.id);
+    if (!its.length) return '';
+    const open = q ? true : d.open.has(s.id) ? d.open.get(s.id) : few || its.some((i) => i.week === plan.week || i.week === plan.week + 1);
+    return `<details class="wksec" data-wksec="${s.id}" ${open ? 'open' : ''}><summary><b>${escapeHtml(s.name)}</b><small>${its.length}</small></summary>
+      ${its.map((i) => wkChip(i, [i.week != null ? `Week ${i.week}` : 'No week', nameOf.get(i.lane) || 'Other'].join(' · '))).join('')}</details>`;
+  }).join('') || `<p class="arow-none">${q ? 'Nothing matches that.' : 'Everything is in your week.'}</p>`;
+}
+function weekSetupHtml() {
+  const cid = route.courseId, meta = (acad.courses || []).find((c) => c.id === cid), data = acad.contents.get(cid);
+  const back = `<a class="icon-btn" href="#/academics/${cid}" aria-label="Back to the course">‹</a>`;
+  const head = (right) => `<header class="top">${topBar({ left: back, label: meta ? escapeHtml(meta.shortname || meta.fullname) : 'Course', title: 'Set up your week', right })}</header>`;
+  if (!sbUser) return acadSignIn(head());
+  if (!meta || !data) { if (acad.conn === null) acadLoad(); return head() + `<section class="card"><p class="muted pad">${escapeHtml(acad.errors.get(cid) || (acad.loading || acad.conn === null ? 'Loading…' : 'This course isn’t loaded. Choose it on the Academics page.'))}</p></section>`; }
+  const d = acadDraftOf(cid, data.sections), { plan } = d;
+  const items = StudyPlan.arrange(data.sections, { plan, lanes: d.lanes, offset: acad.offsets.get(cid) || 0 }).items;
+  const inWeek = (wk, id) => items.filter((i) => i.week === wk && i.lane === id);
+  const parts = plan.parts.map((p, n) => {
+    const its = inWeek(plan.week, p.id), name = escapeHtml(p.name);
+    return `<div class="wkpart ${d.pick != null ? 'placing' : ''}" data-apart="${p.id}">
+      <div class="wkpart-h"><input data-wk-name="${p.id}" value="${name}" maxlength="40" aria-label="Name of part ${n + 1}">
+        <select data-wk-per="${p.id}" aria-label="How many ${name} a week"><option value="0">As in Moodle</option>${Array.from({ length: StudyPlan.MAX_PER }, (_, k) => `<option value="${k + 1}" ${p.per === k + 1 ? 'selected' : ''}>${k + 1} a week</option>`).join('')}</select>
+        <span class="wkpart-b"><button class="mini-btn ghost" data-act="wk-up" data-part="${p.id}" ${n ? '' : 'disabled'} aria-label="Move ${name} up">↑</button><button class="mini-btn ghost" data-act="wk-down" data-part="${p.id}" ${n < plan.parts.length - 1 ? '' : 'disabled'} aria-label="Move ${name} down">↓</button><button class="mini-btn ghost" data-act="wk-remove" data-part="${p.id}" ${plan.parts.length > 1 ? '' : 'disabled'} aria-label="Remove ${name}">×</button></span></div>
+      <div class="wkdrop">${its.map((i) => wkChip(i)).join('') || '<p class="arow-none">Drag items here</p>'}</div>
+      ${d.pick != null ? `<button class="mini-btn primary-mini" data-act="wk-place" data-part="${p.id}">Place in ${name}</button>` : ''}
+      <label class="wkcounts"><input type="checkbox" data-wk-counts="${p.id}" ${p.counts ? 'checked' : ''}> Counts towards being behind</label></div>`;
+  }).join('');
+  const taught = items.filter((i) => i.week != null).map((i) => i.week), last = Math.max(0, ...taught);
+  const weeks = [...new Set([...taught, ...plan.skip.filter((w) => w < last)])].sort((a, b) => a - b), loose = items.filter((i) => i.week == null).length;
+  const preview = weeks.length ? `<div class="wkprev-x"><table class="wkprev"><thead><tr><th scope="col">Week</th>${plan.parts.map((p) => `<th scope="col">${escapeHtml(p.name)}</th>`).join('')}</tr></thead>
+    <tbody>${weeks.map((wk) => `<tr class="${wk === plan.week ? 'eg' : ''}"><th scope="row">${wk}${wk === plan.week ? '<small>example</small>' : ''}${plan.skip.includes(wk) ? '<small>no classes</small>' : ''}</th>${plan.parts.map((p) => `<td>${inWeek(wk, p.id).map((i) => `<span>${escapeHtml(clip(i.name, 60))}</span>`).join('') || '<em>–</em>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="muted small">No weeks yet. Drag a few items into your example week.</p>';
+  return head('<button class="txt-btn" data-act="wk-save">Save</button>') + `
+    <p class="wkintro">Arrange one week the way you study it. The rest of the term is sorted to match.</p>
+    <div class="wksetup">
+      <section class="card wkweek" data-section="Example week">
+        <div class="card-head"><h2>Example: week ${plan.week}</h2><span class="hint">${acadWeekDates(plan.week)}</span>
+          <span class="wknav"><button class="mini-btn" data-act="wk-week" data-d="-1" ${plan.week > 1 ? '' : 'disabled'} aria-label="Earlier week">‹</button><button class="mini-btn" data-act="wk-week" data-d="1" ${plan.week < 52 ? '' : 'disabled'} aria-label="Later week">›</button></span></div>
+        ${parts}
+        <div class="btn-row">${plan.parts.length < StudyPlan.MAX_PARTS ? '<button class="btn" data-act="wk-add">＋ Add a part</button>' : ''}
+          ${WEEK_PRESETS.filter((ids) => plan.parts.every((p) => StudyPlan.PRESET[p.id] === p.name) && ids.join() !== plan.parts.map((p) => p.id).join()).map((ids) => `<button class="btn" data-act="wk-preset" data-ids="${ids.join()}">Use ${presetName(ids)}</button>`).join('')}</div>
+      </section>
+      <section class="card wktray" data-apart="${StudyPlan.OTHER}" data-section="From Moodle">
+        <div class="card-head"><h2>From Moodle</h2></div>
+        ${d.pick != null && items.some((i) => i.id === d.pick && i.week === plan.week && i.lane !== StudyPlan.OTHER) ? `<button class="mini-btn primary-mini" data-act="wk-place" data-part="${StudyPlan.OTHER}">Take it out of the week</button>` : '<p class="help">Drag an item into a part, or tap it and then choose the part. Drag it back here to take it out.</p>'}
+        <input type="search" data-wk-q value="${escapeHtml(d.q)}" placeholder="Find an item" aria-label="Find an item">
+        <div class="wktray-l">${wkTrayHtml(d, items, data.sections)}</div>
+      </section>
+    </div>
+    <section class="card" data-section="The rest of the term"><div class="card-head"><h2>The rest of the term</h2><span class="hint">sorted from your example</span></div>
+      <label class="wkskip">No classes in week <input data-wk-skip inputmode="text" value="${plan.skip.join(', ')}" placeholder="e.g. 6" aria-describedby="wkskipHelp"></label>
+      <p class="help" id="wkskipHelp">For a reading week. Counting jumps over it, so what would land there moves to the next week. For more than one, use commas: 6, 11.</p>
+      ${preview}${loose ? `<p class="help">${loose} item${loose === 1 ? ' has' : 's have'} no week, so ${loose === 1 ? 'it stays' : 'they stay'} under Course info or Tests.</p>` : ''}</section>
+    <div class="btn-row wkfoot"><button class="btn primary" data-act="wk-save">Save</button><button class="btn" data-act="wk-cancel">Cancel</button>${acadPlanOf(cid).saved ? '<button class="btn" data-act="wk-reset">Back to automatic</button>' : ''}</div>`;
+}
+const wkSections = () => { const x = acadDraft && acad.contents.get(acadDraft.cid); return x ? x.sections : []; };
+const wkOffset = () => acad.offsets.get(acadDraft.cid) || 0;
+function wkRender() { // the Moodle list keeps its place
+  const top = ($app.querySelector('.wktray-l') || {}).scrollTop || 0;
+  render();
+  const list = $app.querySelector('.wktray-l'); if (list) list.scrollTop = top;
+}
+function wkChange(next) { Object.assign(acadDraft, next, { pick: null }); wkRender(); }
+const wkPlace = (itemId, partId) => { if (acadDraft) wkChange(StudyPlan.place(wkSections(), acadDraft, wkOffset(), itemId, partId)); };
+function wkAction(act, el) {
+  const d = acadDraft;
+  if (!d) return;
+  const parts = d.plan.parts, at = parts.findIndex((p) => p.id === el.dataset.part);
+  if (act === 'wk-pick') { const id = +el.dataset.id; d.pick = d.pick === id ? null : id; wkRender(); const again = $app.querySelector(`.wkchip[data-id="${id}"]`); if (again) again.focus({ preventScroll: true }); }
+  else if (act === 'wk-place') wkPlace(d.pick, el.dataset.part);
+  else if (act === 'wk-week') { d.plan.week = Math.min(52, Math.max(1, d.plan.week + +el.dataset.d)); d.pick = null; render(); }
+  else if (act === 'wk-remove') wkChange(StudyPlan.removePart(d, el.dataset.part));
+  else if (act === 'wk-up' || act === 'wk-down') { const to = at + (act === 'wk-up' ? -1 : 1); if (parts[to]) { [parts[at], parts[to]] = [parts[to], parts[at]]; render(); } }
+  else if (act === 'wk-add') {
+    const id = `p${Date.now().toString(36)}`;
+    parts.push(StudyPlan.makePart(id, 'New part')); render();
+    const box = $app.querySelector(`[data-wk-name="${id}"]`); if (box) { box.focus(); box.select(); }
+  } else if (act === 'wk-preset') {
+    const ids = el.dataset.ids.split(',');
+    let next = { plan: { ...d.plan, parts: ids.map((k) => parts.find((p) => p.id === k) || StudyPlan.makePart(k, StudyPlan.PRESET[k])).concat(parts.filter((p) => !ids.includes(p.id))) }, lanes: d.lanes };
+    for (const p of parts) if (!ids.includes(p.id)) next = StudyPlan.removePart(next, p.id);
+    wkChange(next);
+  } else if (act === 'wk-save') acadSavePlan(d.cid, { ...d.lanes, _plan: (({ saved, ...p }) => p)(d.plan) }, 'Saved. Every week follows your example.');
+  else if (act === 'wk-reset') { if (confirm('Forget this week’s setup and go back to automatic sorting? Your ticks stay.')) acadSavePlan(d.cid, {}, 'Back to automatic sorting'); }
+  else if (act === 'wk-cancel') { acadDraft = null; location.hash = `#/academics/${d.cid}`; }
+}
+async function acadSavePlan(cid, lanes, said) {
+  const before = acad.lanes.get(cid);
+  acad.lanes.set(cid, lanes);
+  try { await acadDb.course({ course_id: cid, tracked: acad.tracked.has(cid), lanes }); }
+  catch (e) { acad.lanes.set(cid, before || {}); toast(/schema cache|lanes/i.test(e.message || '') ? 'Run the Academics setup in Supabase once more to save this.' : sbErr(e)); return; } // your changes stay on the page
+  acadDraft = null; acadSaveCache();
+  location.hash = `#/academics/${cid}`;
+  toast(said);
+}
+// Typing in the setup page: names and the search box keep the cursor; the page redraws once you've moved on.
+let wkTimer;
+const wkRedrawSoon = () => { clearTimeout(wkTimer); wkTimer = setTimeout(() => { if (route.page === 'week-edit' && !typing() && !wDrag) wkRender(); }, 300); };
+document.addEventListener('input', (e) => {
+  const t = e.target.dataset, d = acadDraft;
+  if (!d || !t || route.page !== 'week-edit') return;
+  if (t.wkName) { const p = d.plan.parts.find((x) => x.id === t.wkName); if (p) p.name = e.target.value.trim() || 'Untitled'; }
+  else if (t.wkQ !== undefined) {
+    d.q = e.target.value;
+    const items = StudyPlan.arrange(wkSections(), { plan: d.plan, lanes: d.lanes, offset: wkOffset() }).items;
+    $app.querySelector('.wktray-l').innerHTML = wkTrayHtml(d, items, wkSections());
+  }
+});
+document.addEventListener('change', (e) => {
+  const t = e.target.dataset, d = acadDraft;
+  if (!d || !t || route.page !== 'week-edit') return;
+  if (t.wkName) wkRedrawSoon();
+  else if (t.wkSkip !== undefined) { d.plan.skip = StudyPlan.cleanSkip(e.target.value); wkRedrawSoon(); }
+  else if (t.wkPer) { wkChange(StudyPlan.setPer(wkSections(), d, wkOffset(), t.wkPer, +e.target.value)); const again = $app.querySelector(`[data-wk-per="${t.wkPer}"]`); if (again) again.focus({ preventScroll: true }); }
+  else if (t.wkCounts) { const p = d.plan.parts.find((x) => x.id === t.wkCounts); if (p) p.counts = e.target.checked; }
+});
+document.addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList && e.target.classList.contains('wkchip')) { e.preventDefault(); wkAction('wk-pick', e.target); }
+});
 
 
 // ---- actions
@@ -5561,16 +5618,13 @@ function cleanNotesUrl(u) {
   return cleanUrl(u);
 }
 function openCourseSettings() {
-  const id = route.courseId, notes = acad.notes.get(id) || '', kind = acadKind(id);
+  const id = route.courseId, notes = acad.notes.get(id) || '', parts = acadPlanOf(id).parts;
   openSheet(`<div class="sheet-head"><h3>Course settings</h3></div>
     <form class="form flat" data-form="acad-course" data-id="${id}">
-      <div class="f">Type of course<div class="pformat two">
-        <label><input type="radio" name="kind" value="quant" ${kind === 'quant' ? 'checked' : ''}><span><b>Quantitative</b><small>Lecture and problem sets lead. Reading is optional, so it doesn’t count towards being behind.</small></span></label>
-        <label><input type="radio" name="kind" value="qual" ${kind === 'qual' ? 'checked' : ''}><span><b>Qualitative</b><small>Reading counts towards being behind. You can tick a week’s reading all at once, at the start of the week.</small></span></label></div></div>
+      <div class="f">Your week<a class="btn" href="#/academics/${id}/week">${escapeHtml(parts.map((p) => `${p.per ? `${p.per} ` : ''}${p.name}`).join(' · '))} ›</a>
+        <span class="help">Choose the parts of a week, how many of each, and what goes where.</span></div>
       <label class="f">The course’s first week is term week<input name="startWeek" type="number" inputmode="numeric" min="1" max="31" step="1" value="${(acad.offsets.get(id) || 0) + 1}">
         <span class="help">Most start in week 1. If this course starts later, or you want its sections to line up with the term, change it. Week numbers shift to match.</span></label>
-      ${(() => { const c = acadCourse(id); return c && c.byItem ? `<label class="f">Lectures per week<select name="lpw"><option value="0" ${!acad.lpw.get(id) ? 'selected' : ''}>Work it out${c.lpwAuto ? ` (${c.lpw})` : ''}</option>${[1, 2, 3, 4].map((n) => `<option value="${n}" ${acad.lpw.get(id) === n ? 'selected' : ''}>${n} a week</option>`).join('')}</select>
-        <span class="help">Lectures are numbered across the term (Lecture 1 to ${c.maxLecture || 'N'}), so this decides which week each belongs to: with 2 a week, lectures 3 and 4 are week 2.</span></label>` : ''; })()}
       <label class="f">Notes link<input name="notes" inputmode="url" autocapitalize="off" autocorrect="off" value="${escapeHtml(notes)}" placeholder="Link to your OneNote section"></label>
       <p class="help">In OneNote, right-click this course’s section → <b>Copy Link to Section</b>, and paste it here. Every item then has a <b>Notes</b> button that opens it. Using paper for this course? Leave it empty.</p>
       <button class="btn primary" type="submit">Save</button>
@@ -5580,13 +5634,14 @@ function openCourseSettings() {
     </form>`, { acad: id });
 }
 async function acadSaveCourse(form) {
-  const f = new FormData(form), id = +form.dataset.id, raw = String(f.get('notes') || '').trim(), url = cleanNotesUrl(raw), kind = f.get('kind') === 'qual' ? 'qual' : 'quant';
+  const f = new FormData(form), id = +form.dataset.id, raw = String(f.get('notes') || '').trim(), url = cleanNotesUrl(raw);
   if (raw && !url) { toast('Paste the full link (https://… or onenote:https://…)'); return; }
   if (url.length > 2000) { toast('That link is too long to save'); return; }
   const offset = Math.min(30, Math.max(0, Math.round(num(f.get('startWeek'), 1)) - 1));
-  const lpw = f.has('lpw') ? Math.min(4, Math.max(0, +f.get('lpw') || 0)) : (acad.lpw.get(id) || 0);
-  try { await acadDb.course({ course_id: id, notes_url: url, tracked: acad.tracked.has(id), kind, week_offset: offset, lectures_per_week: lpw }); } catch (e) { toast(/schema cache|kind|week_offset|lectures_per_week/i.test(e.message || '') ? 'Run the Academics setup in Supabase once more to save these.' : sbErr(e)); return; }
-  acad.notes.set(id, url); acad.kinds.set(id, kind); acad.offsets.set(id, offset); acad.lpw.set(id, lpw);
+  try { await acadDb.course({ course_id: id, notes_url: url, tracked: acad.tracked.has(id), week_offset: offset }); } catch (e) { toast(/schema cache|week_offset/i.test(e.message || '') ? 'Run the Academics setup in Supabase once more to save these.' : sbErr(e)); return; }
+  acad.notes.set(id, url); acad.offsets.set(id, offset);
+  if (acadDraft && acadDraft.cid === id) acadDraft = null; // its week numbers have shifted
+  acadSaveCache();
   closeSheet(); render();
 }
 // Tick (or untick) a whole lane of a week at once, e.g. all of a week's reading at the start.
@@ -5620,9 +5675,9 @@ function openItemMore(cid, itemId, inWeek) {
 function openLaneSheet(cid, itemId) {
   const data = acad.contents.get(cid), item = data && data.sections.flatMap((s) => s.items).find((i) => i.id === itemId);
   if (!item) return;
-  const cur = laneOf({ ...item, courseId: cid }), set = (acad.lanes.get(cid) || {})[itemId];
+  const c = acadCourse(cid), cur = c.items.find((i) => i.id === itemId).lane, set = (acad.lanes.get(cid) || {})[itemId];
   openSheet(`<div class="sheet-head"><h3>Move “${escapeHtml(clip(item.name, 40))}”</h3></div>
-    <div class="menu">${LANES.map(([k, n]) => `<button class="btn ${cur === k ? 'primary' : ''}" data-act="acad-lane" data-lane="${k}">${n}${cur === k ? ' ✓' : ''}</button>`).join('')}
+    <div class="menu">${c.rows.map(({ id: k, name: n }) => `<button class="btn ${cur === k ? 'primary' : ''}" data-act="acad-lane" data-lane="${k}">${escapeHtml(n)}${cur === k ? ' ✓' : ''}</button>`).join('')}
       ${set ? '<button class="btn" data-act="acad-lane" data-lane="">Back to automatic</button>' : ''}</div>`, { lane: { cid, itemId } });
 }
 // "＋ Plan": turn a Moodle item (or just the course) into a one-off task or a repeating routine, with its link attached.
@@ -5676,14 +5731,15 @@ async function acadSetLane(lane) {
   const { cid, itemId } = (sheetCtx && sheetCtx.lane) || {};
   if (!cid) return;
   const data = acad.contents.get(cid), all = data ? data.sections.flatMap((s) => s.items) : [];
-  const item = all.find((i) => i.id === itemId), pat = item ? itemPattern(item.name) : '';
+  const item = all.find((i) => i.id === itemId), pat = item ? StudyPlan.itemPattern(item.name) : '';
   // the same kind of item in other weeks ("Problem set 3" → "Problem set 4") follows, unless you set it yourself
   const map = { ...(acad.lanes.get(cid) || {}) };
-  const same = pat.length >= 4 ? all.filter((i) => i.id !== itemId && itemPattern(i.name) === pat && !map[i.id]) : [];
+  const same = pat.length >= 4 ? all.filter((i) => i.id !== itemId && StudyPlan.itemPattern(i.name) === pat && !map[i.id]) : [];
   if (lane) { map[itemId] = lane; for (const i of same) map[i.id] = lane; }
-  else { delete map[itemId]; for (const i of all.filter((x) => x.id !== itemId && itemPattern(x.name) === pat && pat.length >= 4)) delete map[i.id]; }
+  else { delete map[itemId]; for (const i of all.filter((x) => x.id !== itemId && StudyPlan.itemPattern(x.name) === pat && pat.length >= 4)) delete map[i.id]; }
   const before = acad.lanes.get(cid);
   acad.lanes.set(cid, map);
+  acadSaveCache();
   closeSheet(); render();
   if (same.length) toast(`${same.length} similar item${same.length === 1 ? '' : 's'} moved too`);
   try { await acadDb.course({ course_id: cid, tracked: acad.tracked.has(cid), lanes: map }); }
@@ -5693,7 +5749,7 @@ async function acadSetLane(lane) {
 function acadCopyList() {
   const c = acadCourse(route.courseId);
   if (!c) return;
-  const lines = c.items.map((i) => `${i.week != null ? `W${i.week}` : '--'} | ${i.lane} | ${i.name} | ${i.type}${i.files.length ? ` | files: ${i.files.map((f) => f.name).join(', ')}` : ''} | section: ${i.section}`);
+  const lines = c.items.map((i) => `${i.week != null ? `W${i.week}` : '--'} | ${i.part} | ${i.name} | ${i.type}${i.files.length ? ` | files: ${i.files.map((f) => f.name).join(', ')}` : ''} | section: ${i.section}`);
   copyText(`${c.meta.shortname || c.meta.fullname} (${c.items.length} items; week | sorted as | title | type | files | section)\n${lines.join('\n')}`);
 }
 function acadJump(week) {
@@ -5712,6 +5768,7 @@ function acadJump(week) {
 document.addEventListener('toggle', (e) => {
   const d = e.target;
   if (d.dataset && d.dataset.wsc) { if (d.open) planStudyOpen.add(+d.dataset.wsc); else planStudyOpen.delete(+d.dataset.wsc); }
+  if (d.dataset && d.dataset.wksec && acadDraft && !acadDraft.q) acadDraft.open.set(+d.dataset.wksec, d.open);
   if (d.dataset && d.dataset.asec) acadOpenWeeks.set(d.dataset.asec, d.open);
   if (d.dataset && d.dataset.afold) { acadRefOpen.set(d.dataset.afold, d.open); }
 }, true);
@@ -5783,7 +5840,7 @@ function planStudyHtml(wk) {
     const rows = items.map((i) => {
       const ok = acadDone(i), f = (i.files || [])[0];
       return `<li class="wb ${ok ? 'done' : ''}"><button class="wbox" data-act="acad-tick" data-id="${i.id}" data-course="${c.meta.id}" aria-pressed="${ok}" aria-label="${escapeHtml(i.name)} ${ok ? 'done' : 'not done'}" ${i.moodleDone && !acad.progress.has(i.id) ? 'disabled' : ''}>${ok ? CHECK : ''}</button>
-        <a class="wname" href="#/academics/${c.meta.id}">${escapeHtml(i.name)}</a><small>${escapeHtml(LANE_SHORT[i.lane])}</small>${f ? `<a class="mini-btn go" href="${escapeHtml(f.link)}" target="_blank" rel="noopener">Open</a>` : ''}</li>`;
+        <a class="wname" href="#/academics/${c.meta.id}">${escapeHtml(i.name)}</a><small>${escapeHtml(i.part)}</small>${f ? `<a class="mini-btn go" href="${escapeHtml(f.link)}" target="_blank" rel="noopener">Open</a>` : ''}</li>`;
     }).join('');
     const left = items.filter((i) => !acadDone(i)).length;
     return `<details class="wstudy-c" data-wsc="${c.meta.id}" ${planStudyOpen.has(c.meta.id) ? 'open' : ''}><summary class="wstudy-h"><b>${escapeHtml(c.meta.shortname || c.meta.fullname)}</b>
@@ -6082,14 +6139,14 @@ let wDrag = null, wNoClick = 0;
 document.addEventListener('dragstart', (e) => { if (e.target.closest && e.target.closest('[data-wdrag]')) e.preventDefault(); });
 document.addEventListener('click', (e) => { if (Date.now() - wNoClick < 400 && e.target.closest && e.target.closest('[data-wdrag]')) { e.preventDefault(); e.stopPropagation(); } }, true);
 document.addEventListener('pointerdown', (e) => {
-  if (e.button > 0 || route.tab !== 'plan') return;
+  if (e.button > 0 || (route.tab !== 'plan' && route.page !== 'week-edit')) return;
   const el = e.target.closest('[data-wdrag]');
   if (!el || e.target.closest('button, input')) return; // the task's name (a link) is a handle too: a plain click still opens it
   wDrag = { el, key: el.dataset.wdrag, sx: e.clientX, sy: e.clientY, moved: false };
   el.setPointerCapture(e.pointerId);
   if (!e.target.closest('a')) e.preventDefault();
 });
-const wDropAt = (x, y) => document.elementsFromPoint(x, y).map((el) => el.closest && el.closest('[data-wday], [data-wb]')).find(Boolean) || null;
+const wDropAt = (x, y) => document.elementsFromPoint(x, y).map((el) => el.closest && el.closest('[data-wday], [data-wb], [data-apart]')).find(Boolean) || null;
 document.addEventListener('pointermove', (e) => {
   const d = wDrag;
   if (!d) return;
@@ -6118,6 +6175,7 @@ document.addEventListener('pointerup', (e) => {
     return;
   }
   const t = wDropAt(e.clientX, e.clientY);
+  if (d.key.startsWith('acad:')) { if (t && t.dataset.apart) wkPlace(+d.key.slice(5), t.dataset.apart); return; } // Set up your week
   if (t && t.dataset.wday) placeOnDay(d.key, t.dataset.wday);
   else if (t && t.hasAttribute('data-wb') && d.key.startsWith('task:')) setTaskDate(d.key.slice(5), null);
   else render();
@@ -7442,6 +7500,7 @@ document.addEventListener('click', (e) => {
     case 'acad-jump': acadJump(+btn.dataset.week); break;
     case 'acad-move': openLaneSheet(+btn.dataset.course, +btn.dataset.id); break;
     case 'acad-lane': acadSetLane(btn.dataset.lane); break;
+    case 'wk-pick': case 'wk-place': case 'wk-week': case 'wk-remove': case 'wk-up': case 'wk-down': case 'wk-add': case 'wk-preset': case 'wk-save': case 'wk-reset': case 'wk-cancel': wkAction(act, btn); break;
     case 'acad-copy-list': acadCopyList(); break;
     case 'acad-wb': acadToWhiteboard(+btn.dataset.course, +btn.dataset.id); break;
     case 'acad-plan': openAcadPlan(+btn.dataset.course, btn.dataset.id ? +btn.dataset.id : null); break;

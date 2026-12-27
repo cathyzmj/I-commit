@@ -30,6 +30,7 @@ browser, and as a native Mac app with a desktop widget.
 |---|---|
 | `index.html`, `app.js`, `styles.css` | The app (plain HTML/CSS/JS, no build step, no dependencies) |
 | `ics.js` | Calendar parser (recurrence, time zones, exceptions) |
+| `studyplan.js` | Academics: sorts a course's Moodle items into your parts and weeks, following your example week |
 | `sw.js`, `manifest.webmanifest`, `icons/` | Offline support and home-screen install |
 | `server/` | Cloudflare Worker: `/api/ics` (calendar relay), `/api/sync`, `/api/apps` (Notion), `/api/feed` (calendar link), storage on D1 |
 | `mac/` | Native iPhone and Mac apps and their widgets (see `mac/README.md`) |
