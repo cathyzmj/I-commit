@@ -24,6 +24,15 @@ struct Provider: TimelineProvider {
 }
 
 @main
+struct CommitmentsWidgets: WidgetBundle {
+    var body: some Widget {
+        CommitmentsWidget()
+        #if os(iOS)
+        TreeWidget()
+        #endif
+    }
+}
+
 struct CommitmentsWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "CommitmentsWidget", provider: Provider()) { entry in

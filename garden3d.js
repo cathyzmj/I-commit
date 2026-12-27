@@ -520,9 +520,9 @@ function createHero() {
     for (const w of walkers) { const d = Math.hypot(w.x, w.z); if (d < 2.45) { w.x *= 2.45 / d; w.z *= 2.45 / d; } if (d > R - 1.2) { w.x *= (R - 1.2) / d; w.z *= (R - 1.2) / d; } } // off the raised bed, on the island
   }
 
-  function paint(t) {
-    const narrow = el.clientWidth < 700, dpr = Math.min(narrow ? 1.75 : 2, devicePixelRatio || 1);
-    const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  function paint(t, size = null) { // size: [wide, high] in pixels, for picture()
+    const narrow = !size && el.clientWidth < 700, dpr = Math.min(narrow ? 1.75 : 2, devicePixelRatio || 1);
+    const [w, h] = size || [Math.round(canvas.clientWidth * dpr), Math.round(canvas.clientHeight * dpr)];
     if (!w || !h) return;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     const aspect = w / h, dist = cam.dist * Math.max(1, 0.9 / aspect) * (aspect > 1.25 ? 0.84 : 1), pitch = cam.pitch + (!viewKey && aspect < 0.8 ? 0.13 : 0);
@@ -578,7 +578,17 @@ function createHero() {
   function start() { if (!running && el.isConnected && onScreen && !dead) { running = true; requestAnimationFrame(step); } }
   new IntersectionObserver((list) => { onScreen = list[0].isIntersecting; start(); }).observe(el);
 
-  return { el, update, start, visit, paint, get dead() { return dead; }, get walkers() { return walkers; } };
+  // One still of the tree by itself on a clear background, as a PNG data URL. The garden is done with after this.
+  function shot(px, view) {
+    world = gift = petals = snow = null; walkers = []; clouds.length = 0;
+    Object.assign(cam, view);
+    paint(0, [px, px]);
+    const url = canvas.toDataURL('image/png'), lose = gl.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext(); // phones allow only a few of these at once
+    return url;
+  }
+
+  return { el, update, start, visit, paint, shot, get dead() { return dead; }, get walkers() { return walkers; } };
 }
 // Put the garden in the page. The same canvas is moved into each new render, so the view stays where it was.
 function attach(slot, data) {
@@ -590,5 +600,15 @@ function attach(slot, data) {
   hero.start();
   return true;
 }
-window.Garden3D = { supported, attach, visit: (key) => hero && hero.visit(key), walkers: () => (hero ? hero.walkers.map(({ x, z, moving, pet }) => ({ x, z, moving, pet: !!pet })) : []) };
+// The tree by itself, for the iPhone's Our tree widget. It stands on the bottom edge and fills more of the picture
+// as it grows; a little one is seen from nearer, so it still reads when small.
+const STILL_DIST = [9, 10.5, 12.2, 13.8, 15.4, 17.4, 19.4, 20.6];
+function picture({ stage, wilt, fruit }) {
+  const h = supported() && createHero();
+  if (!h) return '';
+  h.update({ stage, wilt, fruit, winter: false, pets: {}, people: { me: false, buddy: null }, yard: [], who: '', side: '', places: [], panels: {} });
+  const d = STILL_DIST[stage];
+  return h.shot(900, { target: [0, 0.266 * d, 0], dist: d, yaw: 0.18, pitch: 0.16 });
+}
+window.Garden3D = { supported, attach, picture, visit: (key) => hero && hero.visit(key), walkers: () => (hero ? hero.walkers.map(({ x, z, moving, pet }) => ({ x, z, moving, pet: !!pet })) : []) };
 })();

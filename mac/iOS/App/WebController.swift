@@ -25,10 +25,26 @@ final class WebController: NSObject, ObservableObject {
 
     /// Injected into the page: send the widget summary whenever the app's data changes, and say when a
     /// sign-in has finished so the Safari sheet can close itself.
-    /// widgetSnapshot() and state are globals defined by the page's app.js.
+    /// The tree and its picture go separately; the picture is drawn only when it would look different, and
+    /// only on screen (iOS doesn't let an app in the background use the graphics chip).
+    /// widgetSnapshot(), treeSnapshot() and state are globals defined by the page's app.js.
     private static let bridgeScript = """
     (() => {
-      let last = '', signedIn = null;
+      let last = '', signedIn = null, lastTree = '', lastLook = '';
+      function sendTree() {
+        try {
+          if (typeof treeSnapshot !== 'function') return;
+          const tree = treeSnapshot();
+          if (tree === undefined) return; // not loaded yet: the widget keeps what it has
+          const look = tree && treePictureKey(), draw = !!tree && !document.hidden && look !== lastLook;
+          const sig = JSON.stringify(tree);
+          if (sig === lastTree && !draw) return;
+          const picture = draw ? treePicture() : '';
+          lastTree = sig;
+          if (draw || !tree) lastLook = look || '';
+          window.webkit.messageHandlers.native.postMessage({ type: 'tree', json: tree ? sig : '', picture });
+        } catch (e) { /* page still loading */ }
+      }
       function send() {
         try {
           if (typeof state === 'undefined' || !state) return;
@@ -44,8 +60,8 @@ final class WebController: NSObject, ObservableObject {
           window.webkit.messageHandlers.native.postMessage({ type: 'snapshot', json: JSON.stringify(snap) });
         } catch (e) { /* page still loading */ }
       }
-      setInterval(send, 2000);
-      document.addEventListener('visibilitychange', send);
+      setInterval(() => { send(); sendTree(); }, 2000);
+      document.addEventListener('visibilitychange', () => { send(); sendTree(); });
       window.addEventListener('hashchange', send);
     })();
     """
@@ -118,6 +134,8 @@ final class WebController: NSObject, ObservableObject {
             guard let json = body["json"] as? String, let data = json.data(using: .utf8) else { return }
             if let error = SnapshotStore.save(data) { NSLog("I Commit: couldn't save widget data: \(error)") }
             WidgetCenter.shared.reloadAllTimelines()
+        case "tree":
+            saveTree(body)
         case "reminders":
             if let json = body["json"] as? String, let data = json.data(using: .utf8) { Reminders.shared.schedule(data) }
         case "reminders-ask", "reminders-status":
@@ -142,6 +160,17 @@ final class WebController: NSObject, ObservableObject {
         default:
             break
         }
+    }
+
+    private func saveTree(_ body: [String: Any]) {
+        if let json = (body["json"] as? String)?.data(using: .utf8), !json.isEmpty {
+            if let url = body["picture"] as? String, let comma = url.firstIndex(of: ","),
+               let png = Data(base64Encoded: String(url[url.index(after: comma)...])) { TreeStore.save(picture: png) }
+            TreeStore.save(json)
+        } else {
+            TreeStore.clear()
+        }
+        WidgetCenter.shared.reloadTimelines(ofKind: "TreeWidget")
     }
 
     private func showOffline() {

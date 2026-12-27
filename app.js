@@ -1625,6 +1625,7 @@ async function copyText(text) {
 // what; changes arrive live. state.buddy only keeps this device's preference for auto-ticking.
 const BUDDY_POLL_MS = 2 * 60e3;
 let sb = null, sbUser = null, myProfile = null, sbLastError = '';
+let buddyKnown = false; // whether buddyView has been loaded (or found empty) since the app opened
 let buddyView = null, buddyError = null, buddyBusy = false, buddyAutoDate = null;
 let myInvites = [];
 let calPeople = []; // calendar_people(): link_id, user_id, name, email, accepted, incoming, my_level, their_level
@@ -1698,7 +1699,7 @@ async function refreshBuddy() {
   const db = await getSb();
   if (!db) return;
   if (!sbUser) { const { data } = await db.auth.getSession(); sbUser = data.session ? data.session.user : null; }
-  if (!sbUser) { buddyView = null; myInvites = []; myProfile = null; myBlocks = []; reportsWaiting = 0; rerenderBuddy(); return; }
+  if (!sbUser) { buddyKnown = true; buddyView = null; myInvites = []; myProfile = null; myBlocks = []; reportsWaiting = 0; rerenderBuddy(); return; }
   savePushDevice();
   try {
     const [prof, inv, mem, people, senders] = await Promise.all([
@@ -1740,6 +1741,7 @@ async function refreshBuddy() {
       subscribeBuddy(pactId, !!buddyView.tasks, !!buddyView.five);
     }
     buddyError = null;
+    buddyKnown = true;
     if (projects === null) loadProjects();
     puzLoadCloud();
     acadEnsure();
@@ -3406,6 +3408,26 @@ function widgetSnapshot() {
     })),
   };
 }
+
+// The iPhone's Our tree widget (mac/Widget/TreeWidget.swift). undefined: not loaded yet, so keep what it
+// shows; null: signed out or no tree.
+function treeSnapshot() {
+  if (!buddyKnown) return undefined;
+  const p = buddyView && sbUser ? buddyView : null;
+  if (!p) return null;
+  const today = todayISO(), { cur, goodToday } = treeHistory(p, today), me = p.members.find((m) => m.me);
+  return {
+    v: 1, day: today, name: p.name, state: cur.state, stage: TREE_STAGES[cur.good], good: cur.good, of: TREE_DAYS,
+    left: TREE_MISS - cur.missed, // missed days it can still take
+    fruit: cur.state === 'fruit' ? cur.fruit.name : '', // a mystery until then
+    streak: pactStreak(p), goodToday, me: !!(me && me.days[today]),
+    others: p.members.filter((m) => !m.me).map((m) => ({ n: m.name, done: !!m.days[today] })),
+  };
+}
+// What the widget's picture depends on, and the picture itself (a PNG data URL, or '' if it can't be drawn).
+const treeLook = () => { const { stage, wilt, fruit } = gardenData(); return { stage, wilt, fruit: stage >= TREE_DAYS ? fruit : '#d9483b' }; };
+const treePictureKey = () => JSON.stringify(treeLook());
+const treePicture = () => (window.Garden3D ? Garden3D.picture(treeLook()) : '');
 
 function newSyncKey() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));

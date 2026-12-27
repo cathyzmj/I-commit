@@ -129,6 +129,7 @@ targets:
       - path: Widget
         excludes: ["Info.plist", "*.entitlements"]
       - Shared
+      - iOS/Widget/Assets.xcassets
     info:
       path: iOS/Widget/Info.plist
       properties:
