@@ -2,6 +2,7 @@
 //   /api/ics     calendar feed relay            (server/ics.mjs)
 //   /api/sync    sync between devices           (server/sync.mjs)
 //   /api/apps    Notion application tracker     (server/apps.mjs; secret NOTION_TOKEN)
+//   /api/travel  your tree's Notion travel page, for the world map (server/travel.mjs; NOTION_TOKEN, SUPABASE_URL/KEY)
 //   /api/login   Sign in with Google and Apple  (server/login.mjs; secrets GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET;
 //                                                var APPLE_CLIENT_IDS: the apps' bundle ID, for Sign in with Apple)
 //   /api/account DELETE: delete your account     (server/account.mjs)
@@ -17,6 +18,7 @@ import { handle as ics } from './ics.mjs';
 import { handle as sync } from './sync.mjs';
 import { handleDelete as deleteAccount } from './account.mjs';
 import { handle as apps } from './apps.mjs';
+import { handle as travel } from './travel.mjs';
 import { handle as login } from './login.mjs';
 import { handle as logo } from './logo.mjs';
 import { handle as moodle } from './moodle.mjs';
@@ -53,6 +55,8 @@ export default {
         case '/api/nudge': return await nudge(req, { env: {
           APNS_KEY: env.APNS_KEY || '', APNS_KEY_ID: (env.APNS_KEY_ID || '').trim(), APNS_TEAM_ID: (env.APNS_TEAM_ID || '').trim(), APNS_TOPIC: (env.APNS_TOPIC || '').trim(),
           SUPABASE_URL: (env.SUPABASE_URL || '').trim(), SUPABASE_KEY: (env.SUPABASE_KEY || '').trim() } });
+        case '/api/travel': return await travel(req, { env: {
+          NOTION_TOKEN: env.NOTION_TOKEN, SUPABASE_URL: (env.SUPABASE_URL || '').trim(), SUPABASE_KEY: (env.SUPABASE_KEY || '').trim() } });
         case '/api/apps': return await apps(req, {
           syncStore: d1Store(env.DB, 'sync'), loginStore: d1Store(env.DB, 'login'),
           env: { NOTION_TOKEN: env.NOTION_TOKEN, NOTION_APPS_DATABASE: env.NOTION_APPS_DATABASE, APPS_OWNER_EMAIL: env.APPS_OWNER_EMAIL },

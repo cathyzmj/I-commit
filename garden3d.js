@@ -18,7 +18,8 @@ const rgb = (hex, k = 1) => { const n = parseInt(hex.slice(1), 16); return [((n 
 
 // ---------------------------------------------------------------- mesh building (flat faces, outward normals)
 class Mesh {
-  constructor() { this.v = []; this.stack = [{ x: 0, y: 0, z: 0, r: 0, s: 1 }]; this.sway = 0; }
+  constructor() { this.v = []; this.stack = [{ x: 0, y: 0, z: 0, r: 0, s: 1 }]; this.sway = 0; this.dreamy = DREAMY; this.facet = false; this.hard = []; }
+  faceted(fn) { const a = this.v.length / 10, was = this.facet; this.facet = true; fn(); this.facet = was; if (!was) this.hard.push([a, this.v.length / 10]); } // trees keep their chunky facets, even in Dreamy
   get t() { return this.stack[this.stack.length - 1]; }
   at(x, y, z, r = 0, s = 1) { const p = this.w([x, y, z]); this.stack.push({ x: p[0], y: p[1], z: p[2], r: this.t.r + r, s: this.t.s * s }); return this; }
   end() { this.stack.pop(); return this; }
@@ -31,7 +32,8 @@ class Mesh {
     for (const p of [A, B, C]) this.v.push(...p, ...n, ...k, this.sway);
   }
   quad(a, b, c, d, col, mid) { this.tri(a, b, c, col, mid); this.tri(a, c, d, col, mid); }
-  blob(c, r, col, seed = 'b', { sy = 1, jit = 0.14, sub = 0 } = {}) {
+  blob(c, r, col, seed = 'b', { sy = 1, jit = 0.14, sub = 0, fixed = false } = {}) {
+    if (DREAMY && !fixed && !this.facet) { const size = r * this.t.s; if (sub === 0 && size >= 0.28) sub = 1; else if (sub === 1 && size >= 1) sub = 2; jit *= 0.5; } // Dreamy: the bigger blobs get rounder
     const P = (1 + Math.sqrt(5)) / 2, rnd = rng(seed);
     let vs = [[-1, P, 0], [1, P, 0], [-1, -P, 0], [1, -P, 0], [0, -1, P], [0, 1, P], [0, -1, -P], [0, 1, -P], [P, 0, -1], [P, 0, 1], [-P, 0, -1], [-P, 0, 1]].map(V.norm);
     let fs = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
@@ -51,27 +53,107 @@ class Mesh {
     this.quad(p(1, 0, 1), p(1, 0, -1), p(1, 1, -1), p(1, 1, 1), col, mid); this.quad(p(-1, 0, -1), p(-1, 0, 1), p(-1, 1, 1), p(-1, 1, -1), col, mid);
     this.quad(p(-1, 1, 1), p(1, 1, 1), p(1, 1, -1), p(-1, 1, -1), top, mid);
   }
+  tube(pts, r, col, n = 6) { // a thin rod along a path of points (rings, pens, handles)
+    const rings = pts.map((p, i) => {
+      const a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)], d = V.norm(V.sub(b, a));
+      const u = V.norm(V.cross(Math.abs(d[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0], d)), v = V.cross(d, u);
+      return Array.from({ length: n }, (_, k) => { const t = (k / n) * Math.PI * 2; return [p[0] + (u[0] * Math.cos(t) + v[0] * Math.sin(t)) * r, p[1] + (u[1] * Math.cos(t) + v[1] * Math.sin(t)) * r, p[2] + (u[2] * Math.cos(t) + v[2] * Math.sin(t)) * r]; });
+    });
+    for (let i = 0; i < pts.length - 1; i++) for (let k = 0; k < n; k++) { const j = (k + 1) % n, mid = [(pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2, (pts[i][2] + pts[i + 1][2]) / 2]; this.quad(rings[i][k], rings[i][j], rings[i + 1][j], rings[i + 1][k], col, mid); }
+    const cap = (ring, p, q) => { for (let k = 0; k < n; k++) this.tri(ring[k], ring[(k + 1) % n], p, col, q); };
+    cap(rings[0], pts[0], pts[1]); cap(rings[rings.length - 1], pts[pts.length - 1], pts[pts.length - 2]);
+  }
   roof([x, y, z], w, h, d, col, gable) { // ridge along x
     const a = [x - w / 2, y, z + d / 2], b = [x + w / 2, y, z + d / 2], c = [x + w / 2, y, z - d / 2], e = [x - w / 2, y, z - d / 2], r1 = [x - w / 2, y + h, z], r2 = [x + w / 2, y + h, z], mid = [x, y + h / 3, z];
     this.quad(a, b, r2, r1, col, mid); this.quad(c, e, r1, r2, col, mid); this.tri(b, c, r2, gable, mid); this.tri(e, a, r1, gable, mid); this.quad(a, e, c, b, gable, mid);
   }
 }
 
+// Dreamy shading: each corner takes the average normal of the faces that meet there, unless the edge is sharp
+// (boxes, roofs and the tops of things keep their edges). Corners with nearly the same colour are blended too,
+// so the base's alternating facets melt into one smooth slope; different colours keep their edges.
+function smoothMesh(v, crease = Math.cos(72 * Math.PI / 180), hard = []) {
+  const n = v.length / 10, groups = new Map(), out = v.slice(), flat = new Uint8Array(n);
+  for (const [a, b] of hard) flat.fill(1, a, b);
+  for (let i = 0; i < n; i++) { if (flat[i]) continue; const a = i * 10, k = `${Math.round(v[a] * 400)},${Math.round(v[a + 1] * 400)},${Math.round(v[a + 2] * 400)}`; const g = groups.get(k); if (g) g.push(a); else groups.set(k, [a]); }
+  for (const g of groups.values()) {
+    if (g.length < 2) continue;
+    for (const a of g) {
+      let nx = 0, ny = 0, nz = 0, r = 0, gr = 0, b = 0, c = 0;
+      for (const o of g) {
+        if (v[a + 3] * v[o + 3] + v[a + 4] * v[o + 4] + v[a + 5] * v[o + 5] < crease) continue;
+        nx += v[o + 3]; ny += v[o + 4]; nz += v[o + 5];
+        if (Math.abs(v[a + 6] - v[o + 6]) + Math.abs(v[a + 7] - v[o + 7]) + Math.abs(v[a + 8] - v[o + 8]) < 0.09) { r += v[o + 6]; gr += v[o + 7]; b += v[o + 8]; c++; }
+      }
+      const l = Math.hypot(nx, ny, nz) || 1; out[a + 3] = nx / l; out[a + 4] = ny / l; out[a + 5] = nz / l;
+      if (c) { out[a + 6] = r / c; out[a + 7] = gr / c; out[a + 8] = b / c; }
+    }
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- the garden
 const R = 12.5;
 let SNOW = false; // set while a winter scene is built
+let DREAMY = false; // set while a Dreamy scene is built: rounder blobs now, smooth shading when it's uploaded
 const WHITE = '#f4f7f7', WHITE2 = '#e6edef';
 const LEAF = ['#6f8c4a', '#5f7c41', '#82a057', '#759352'], HERO = ['#93b64e', '#7fa443', '#a6c65c', '#89ad4a'], DRY = ['#b8a25a', '#a28a49', '#c6b06b', '#ab9350'];
-function pine(m, x, z, s) { m.at(x, 0, z, 0, s); m.prism([0, 0, 0], 0.16, 0.13, 0.5, 6, '#8a6446'); m.sway = 0.4; [[0.85, 0.4], [0.68, 1.0], [0.5, 1.55]].forEach(([r, y], i) => { m.prism([0, y, 0], r, 0, 1.0, 7, ['#4f6b3d', '#587645', '#63814c'][i], { spin: i }); if (SNOW) m.prism([0, y + 0.45, 0], r * 0.56, 0, 0.56, 7, WHITE, { spin: i }); }); m.sway = 0; m.end(); }
-function roundTree(m, x, z, s, kind) {
+function pineBody(m, x, z, s) { m.at(x, 0, z, 0, s); m.prism([0, 0, 0], 0.16, 0.13, 0.5, 6, '#8a6446'); m.sway = 0.4; [[0.85, 0.4], [0.68, 1.0], [0.5, 1.55]].forEach(([r, y], i) => { m.prism([0, y, 0], r, 0, 1.0, 7, ['#4f6b3d', '#587645', '#63814c'][i], { spin: i }); if (SNOW) m.prism([0, y + 0.45, 0], r * 0.56, 0, 0.56, 7, WHITE, { spin: i }); }); m.sway = 0; m.end(); }
+const facetedFn = (fn) => (m, ...a) => m.faceted(() => fn(m, ...a));
+const hydrangeas = facetedFn(hydrangeaBody);
+const pine = facetedFn(pineBody), roundTree = facetedFn(roundTreeBody), bush = facetedFn(bushBody), fullTree = facetedFn(fullTreeBody);
+function roundTreeBody(m, x, z, s, kind) {
   m.at(x, 0, z, x, s); m.prism([0, 0, 0], 0.19, 0.12, 1.0, 6, '#8a6446'); m.sway = 0.5;
-  const cols = kind === 'blossom' && !SNOW ? ['#f0aebb', '#f6c1ca', '#e99cac'] : ['#6f8c4a', '#7e9a55', '#617f43'];
+  const cols = Array.isArray(kind) ? kind : kind === 'blossom' && !SNOW ? ['#f0aebb', '#f6c1ca', '#e99cac'] : ['#6f8c4a', '#7e9a55', '#617f43']; // a season passes its own colours
   m.blob([0, 1.55, 0], 0.82, cols[0], `${x}a`); m.blob([-0.45, 1.25, 0.2], 0.5, cols[1], `${z}b`); m.blob([0.46, 1.35, -0.15], 0.52, cols[2], `${x}${z}c`); m.blob([0.05, 2.15, 0], 0.46, cols[1], 'd');
   if (SNOW) { m.blob([0, 1.98, 0], 0.66, WHITE, `${x}s`, { sy: 0.5 }); m.blob([0.05, 2.42, 0], 0.4, WHITE, `${z}s`, { sy: 0.55 }); }
   m.sway = 0; m.end();
 }
-function bush(m, x, z, s) { m.sway = 0.3; m.blob([x, 0.28 * s, z], 0.42 * s, '#6f8c4a', `bush${x}`, { sy: 0.8 }); m.blob([x + 0.35 * s, 0.2 * s, z + 0.1], 0.28 * s, '#82a057', `bush2${z}`, { sy: 0.8 }); if (SNOW) m.blob([x, 0.46 * s, z], 0.34 * s, WHITE, `bushs${x}`, { sy: 0.5 }); m.sway = 0; }
-function flowers(m, x, z, col, seed) { if (SNOW) { m.blob([x, 0.02, z], 0.7, WHITE2, `drift${seed}`, { sy: 0.22, jit: 0.25 }); return; } const q = rng(seed); for (let i = 0; i < 14; i++) { const fx = x + (q() - 0.5) * 1.5, fz = z + (q() - 0.5) * 1.5; m.sway = 0.5; m.prism([fx, 0, fz], 0.025, 0.02, 0.2 + q() * 0.1, 4, '#6d8a47'); m.blob([fx, 0.28, fz], 0.075, i % 4 ? col : '#fdf6e3', `${seed}${i}`); } m.sway = 0; }
+// seasons: the same small round trees as always, in the season's colours; pines stay green all year
+let SEASON = 'default', leafN = 0; // set while a scene is built
+const SEASON_LEAF = { // as soft as the app's olive greens
+  springGreen: ['#87a45b', '#95b168', '#7b9851'], spring: ['#f0aebb', '#f6c1ca', '#e99cac'],
+  summer: ['#4f8a5e', '#5c9769', '#467d54'],
+  maple: ['#b65a4a', '#c46e52', '#a44e43'], ginkgo: ['#cfaa52', '#d9b863', '#bf9a45'],
+};
+function fallenLeaves(m, x, z, s, col, seed) { // a few flat leaves on the grass under an autumn tree
+  const q = rng(seed);
+  for (let i = 0; i < 7; i++) { const a = q() * Math.PI * 2, d = (0.45 + q() * 1.1) * s, r = q() * Math.PI, k = 0.14 * s;
+    m.at(x + Math.cos(a) * d, 0.04, z + Math.sin(a) * d, r); m.tri([-k, 0, 0], [0, 0, k * 1.4], [k, 0, 0], col, [0, -1, 0]); m.tri([k, 0, 0], [0, 0, -k * 0.8], [-k, 0, 0], col, [0, -1, 0]); m.end(); }
+}
+function leafTree(m, x, z, s, kind) { // which colours a round-tree spot wears this season
+  if (SNOW || SEASON === 'default') return roundTree(m, x, z, s, kind);
+  if (SEASON === 'summer') return roundTree(m, x, z, s, SEASON_LEAF.summer);
+  if (SEASON === 'spring') return roundTree(m, x, z, s, kind === 'blossom' || leafN++ % 3 === 0 ? SEASON_LEAF.spring : SEASON_LEAF.springGreen);
+  const pal = kind !== 'blossom' && leafN++ % 2 === 0 ? SEASON_LEAF.ginkgo : SEASON_LEAF.maple; // autumn: red maples and yellow ginkgos
+  roundTree(m, x, z, s, pal); fallenLeaves(m, x, z, s, pal[0], `fall${x}`);
+}
+function bushBody(m, x, z, s) { m.sway = 0.3; m.blob([x, 0.28 * s, z], 0.42 * s, '#6f8c4a', `bush${x}`, { sy: 0.8 }); m.blob([x + 0.35 * s, 0.2 * s, z + 0.1], 0.28 * s, '#82a057', `bush2${z}`, { sy: 0.8 }); if (SNOW) m.blob([x, 0.46 * s, z], 0.34 * s, WHITE, `bushs${x}`, { sy: 0.5 }); m.sway = 0; }
+// lawn flowers: the mixed clumps (current), hydrangeas or daisies; set while a scene is built
+let BLOOM = 'current';
+const HYDRANGEA = [['#93acd8', '#aec2e6'], ['#b5a2da', '#cbbce8'], ['#e6a8bf', '#f2c2d3']]; // blue, lilac, pink
+function hydrangeaBody(m, x, z, seed) { // two low leafy mounds, each crowned with round heads of tiny florets
+  const q = rng(seed);
+  for (let p = 0; p < 2; p++) {
+    const px = x + (p ? 0.45 : -0.4) + (q() - 0.5) * 0.2, pz = z + (p ? -0.25 : 0.2) + (q() - 0.5) * 0.2, [col, lit] = HYDRANGEA[Math.floor(q() * 3)];
+    m.sway = 0.25; m.blob([px, 0.2, pz], 0.34, '#6d8a47', `${seed}m${p}`, { sy: 0.68 }); m.blob([px + 0.22, 0.15, pz + 0.12], 0.24, '#7f9a55', `${seed}n${p}`, { sy: 0.7 });
+    for (let h = 0; h < 3; h++) { const a = h * 2.1 + q(), hx = px + Math.cos(a) * 0.2, hz = pz + Math.sin(a) * 0.2, hy = 0.38 + q() * 0.06;
+      m.blob([hx, hy, hz], 0.12, col, `${seed}h${p}${h}`, { jit: 0.3 }); m.blob([hx + 0.06, hy + 0.05, hz - 0.03], 0.075, lit, `${seed}i${p}${h}`, { jit: 0.3 }); m.blob([hx - 0.05, hy + 0.04, hz + 0.05], 0.07, lit, `${seed}j${p}${h}`, { jit: 0.3 }); }
+  }
+  m.sway = 0;
+}
+function daisies(m, x, z, seed) { // small white daisies with yellow middles, scattered low in the grass
+  const q = rng(seed);
+  for (let i = 0; i < 16; i++) {
+    const fx = x + (q() - 0.5) * 1.6, fz = z + (q() - 0.5) * 1.6, h = 0.12 + q() * 0.1, y = h + 0.01, tip = 0.11 + q() * 0.03;
+    m.sway = 0.5; m.prism([fx, 0, fz], 0.018, 0.014, h, 4, '#6d8a47');
+    for (let k = 0; k < 8; k++) { const a = (k / 8) * Math.PI * 2 + i, at = (r, d) => [fx + Math.cos(a + d) * r, y + (r > 0.05 ? 0.025 : 0), fz + Math.sin(a + d) * r]; // a broad petal, edges lifted into a shallow cup
+      m.quad(at(0.025, -0.4), at(tip, -0.2), at(tip, 0.2), at(0.025, 0.4), '#fbf8ef', [fx, y - 1, fz]); }
+    m.prism([fx, y, fz], 0.04, 0, 0.035, 5, '#f2c230');
+  }
+  m.sway = 0;
+}
+function flowers(m, x, z, col, seed) { if (SNOW) { m.blob([x, 0.02, z], 0.7, WHITE2, `drift${seed}`, { sy: 0.22, jit: 0.25 }); return; } if (BLOOM === 'hydrangea') return hydrangeas(m, x, z, seed); if (BLOOM === 'daisy') return daisies(m, x, z, seed); const q = rng(seed); for (let i = 0; i < 14; i++) { const fx = x + (q() - 0.5) * 1.5, fz = z + (q() - 0.5) * 1.5; m.sway = 0.5; m.prism([fx, 0, fz], 0.025, 0.02, 0.2 + q() * 0.1, 4, '#6d8a47'); m.blob([fx, 0.28, fz], 0.075, i % 4 ? col : '#fdf6e3', `${seed}${i}`); } m.sway = 0; }
 function tuft(m, x, z, seed) { if (SNOW && seed.length % 3) return; const q = rng(seed); m.sway = 0.6; for (let i = 0; i < 4; i++) m.prism([x + (q() - 0.5) * 0.2, 0, z + (q() - 0.5) * 0.2], 0.05, 0, 0.18 + q() * 0.14, 3, '#7f9a55', { lean: [(q() - 0.5) * 0.12, (q() - 0.5) * 0.12] }); m.sway = 0; }
 function lamp(m, x, z) { m.prism([x, 0, z], 0.07, 0.06, 1.15, 6, '#3f463c'); m.box([x, 1.15, z], 0.3, 0.26, 0.3, '#ffe7a8'); m.prism([x, 1.41, z], 0.27, 0, 0.2, 4, '#3f463c', { spin: Math.PI / 4 }); }
 function bench(m, x, z, r) { m.at(x, 0, z, r); m.box([0, 0.32, 0], 1.3, 0.1, 0.42, '#b5835a'); m.box([0, 0.55, -0.2], 1.3, 0.3, 0.07, '#b5835a'); for (const a of [-0.55, 0.55]) m.box([a, 0, 0], 0.1, 0.32, 0.34, '#6f4d35'); m.end(); }
@@ -141,7 +223,8 @@ function person(m, x, z, r, shirt, hair, done) {
   m.end();
 }
 const SPOT = { tree: [0, 0], cottage: [-6.6, -5.2], yard: [6.3, -5.6], box: [6.7, 2.4], mail: [3.3, 7.2], pond: [-6.6, 3.4] };
-const GIFT = [5.0, 3.5];
+const GIFT = [4.4, 7.65]; // where the delivered gift lands, beside the mailbox
+const BLOSSOM = ['#f4a9bd', '#fbdde4', '#f7c3cf']; // the tree's flowers; the gift's ribbon is tied in the same pink
 // Where people walk: the stone ring, the paths out to each place, and a few spots on the lawn.
 // Each node lists its neighbours; walkers wander from node to node and pause at the ends.
 const WALK = (() => {
@@ -152,7 +235,7 @@ const WALK = (() => {
   const nearest = (x, z) => ring.reduce((b, n) => (Math.hypot(nodes[n].x - x, nodes[n].z - z) < Math.hypot(nodes[b].x - x, nodes[b].z - z) ? n : b), ring[0]);
   const spoke = (from, to, t) => { const s0 = add(from[0], from[1]); link(s0, nearest(from[0], from[1]));
     const e = add(from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, 1); link(s0, e); return e; };
-  spoke([-3.1, -2.9], SPOT.cottage, 0.74); spoke([3, -3], SPOT.yard, 0.45); spoke([4, 1.4], SPOT.box, 0.35);
+  spoke([-3.1, -2.9], SPOT.cottage, 0.74); spoke([3, -3], SPOT.yard, 0.45);
   spoke([1, 5.4], SPOT.mail, 0.72); spoke([-3.8, 1.9], SPOT.pond, 0.5);
   const f0 = add(0, 5.2), f1 = add(0, 7.4), f2 = add(0, 9.3, 1); link(f0, nearest(0, 4.2)); link(f0, f1); link(f1, f2);
   for (const [x, z] of [[-2.1, 4.75], [4.6, -0.7], [-4.9, -0.9], [2.6, -5.6]]) link(add(x, z, 1), nearest(x, z));
@@ -189,15 +272,89 @@ function ground(m) {
 }
 const stones = (m, pts, seed) => { const q = rng(seed); pts.forEach(([x, z]) => m.prism([x + (q() - 0.5) * 0.12, 0.01, z + (q() - 0.5) * 0.12], 0.3 + q() * 0.06, 0.27, 0.07, 7, '#e3d9bc', { top: '#f0e8d0', spin: q() * 3 })); };
 const line = (a, b, step = 0.72) => { const d = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.floor(d / step); return Array.from({ length: n }, (_, i) => { const t = (i + 0.5) / n; return [a[0] + (b[0] - a[0]) * t + Math.sin(t * Math.PI) * 0.35, a[1] + (b[1] - a[1]) * t]; }); };
-function buildScene({ yard = [], winter = false } = {}) {
-  SNOW = winter;
+// ---------------------------------------------------------------- the travel island
+// A small island off the front path, joined by floating stepping stones. Its own frame turns so that
+// the stones arrive at its -z side; the globe spins by itself (drawn apart from the rest, see globe below).
+const TRAVEL = (() => { const a = 0.56, d = 17.6, x = Math.sin(a) * d, z = Math.cos(a) * d, y = -0.3, rot = Math.atan2(x, z); return { x, y, z, rot, a, r: 3.0, c: Math.cos(rot), s: Math.sin(rot), land: [Math.sin(a) * (R - 0.55), Math.cos(a) * (R - 0.55)] }; })();
+const travelPoint = ([x, y, z]) => [TRAVEL.x + x * TRAVEL.c + z * TRAVEL.s, TRAVEL.y + y, TRAVEL.z - x * TRAVEL.s + z * TRAVEL.c];
+const TILT = 23.4 * Math.PI / 180, AXIS = [Math.sin(TILT), Math.cos(TILT), 0]; // the Earth's tilt, leaning towards the island's +x
+const GLOBE = { at: [0, 1.12, 0.15], r: 0.42, ring: 0.5 };
+// A floating piece of land in the main island's style (grass, a sandy rim, a shallow cone of earth), top at y = 0.
+function islet(m, r, depth, seed, { n = 24, top = '#a6ba7f', side = '#8ea365', rim = '#d4b98c' } = {}) {
+  const k = Math.max(0.3, Math.min(1, (r / R) * 1.6)), q = rng(seed), mid = [0, -depth * 0.3, 0];
+  m.prism([0, -0.5 * k, 0], r, r, 0.5 * k, n, side, { top }); m.prism([0, -0.72 * k, 0], r * 0.985, r * 0.99, 0.22 * k, n, rim);
+  const sy = depth / 8.2, levels = [[-0.6, 0.978], [-2.3, 0.955], [-4.0, 0.84], [-5.55, 0.66], [-6.8, 0.45], [-7.7, 0.23]];
+  const rings = levels.map(([y, f], l) => Array.from({ length: n }, (_, i) => { const a = ((i + (l % 2) / 2) / n) * Math.PI * 2, out = l ? 1 + (q() - 0.5) * 0.12 : 1, dy = l ? (q() - 0.5) * 0.5 * sy : 0;
+    return [Math.cos(a) * r * f * out, (l ? y * sy : -0.66 * k) + dy, Math.sin(a) * r * f * out]; }));
+  const shades = [['#ad7b52', '#a8764f'], ['#a2714b', '#9d6d49'], ['#976846', '#926443'], ['#8c6040', '#875c3e'], ['#815a3d', '#7c563b'], ['#76523a', '#715038']];
+  for (let l = 0; l < rings.length - 1; l++) for (let i = 0; i < n; i++) { const hi = rings[l], lo = rings[l + 1], j = (i + 1) % n, [c, d] = shades[l];
+    if (l % 2) { m.tri(lo[i], lo[j], hi[i], c, mid); m.tri(hi[i], hi[j], lo[j], d, mid); } else { m.tri(hi[i], hi[j], lo[i], c, mid); m.tri(lo[i], lo[j], hi[j], d, mid); } }
+  const last = rings[rings.length - 1], tip = [r * 0.03, -8.2 * sy, -r * 0.02];
+  for (let i = 0; i < n; i++) m.tri(last[i], last[(i + 1) % n], tip, shades[5][i % 2], mid);
+}
+// a wooden board with a pointed end, pointing along +x from the post
+function arrowBoard(m, y, rot, len, col) {
+  m.at(0, y, 0, rot); m.box([0.08 + len / 2, 0, 0], len, 0.2, 0.07, col);
+  const e = 0.08 + len, f = (z) => [[e, 0, z], [e, 0.2, z], [e + 0.16, 0.1, z]];
+  const [a, b] = [f(0.035), f(-0.035)], mid = [e, 0.1, 0];
+  m.tri(a[0], a[1], a[2], col, mid); m.tri(b[0], b[2], b[1], col, mid); m.quad(a[1], b[1], b[2], a[2], col, mid); m.quad(a[0], a[2], b[2], b[0], col, mid);
+  m.end();
+}
+function travelIsland(m) {
+  m.at(TRAVEL.x, TRAVEL.y, TRAVEL.z, TRAVEL.rot);
+  islet(m, TRAVEL.r, 3.4, 'travel', { top: SNOW ? '#eef2f1' : '#a6ba7f', side: SNOW ? '#dfe6e6' : '#8ea365' });
+  const q = rng('travel-top');
+  for (let i = 0; i < 6; i++) { const a = q() * Math.PI * 2, d = Math.sqrt(q()) * TRAVEL.r * 0.75; m.prism([Math.cos(a) * d, 0.001 + i * 0.0001, Math.sin(a) * d], 0.4 + q() * 0.5, 0.4, 0.004, 6, SNOW ? (i % 2 ? '#f7f9f9' : '#e3eaeb') : i % 2 ? '#a1b678' : '#b0c386', { spin: q() }); }
+  stones(m, line([0, -2.95], [0, -0.85], 0.62), 'travel-path');
+  // the globe's stand: a turned wooden foot under the south pole, and a brass half ring from pole to pole
+  const G = GLOBE.at, rr = GLOBE.ring, S = V.sub(G, AXIS.map((v) => v * rr)), N = V.add(G, AXIS.map((v) => v * rr)), side = [-Math.cos(TILT), Math.sin(TILT), 0];
+  m.prism([S[0], 0, S[2]], 0.36, 0.32, 0.08, 10, '#8a6446', { top: '#94704f' }); m.prism([S[0], 0.08, S[2]], 0.2, 0.15, 0.07, 10, '#94704f');
+  m.prism([S[0], 0.15, S[2]], 0.055, 0.045, S[1] - 0.17, 8, '#8a6446'); m.blob([S[0], 0.36, S[2]], 0.075, '#94704f', 'g-bead', { sub: 1, jit: 0.02 });
+  m.prism([S[0], S[1] - 0.06, S[2]], 0.05, 0.06, 0.05, 8, '#b8933f');
+  const arc = Array.from({ length: 17 }, (_, i) => { const p = (i / 16) * Math.PI; return [G[0] + rr * (AXIS[0] * Math.cos(p) + side[0] * Math.sin(p)), G[1] + rr * (AXIS[1] * Math.cos(p) + side[1] * Math.sin(p)), G[2]]; });
+  m.tube(arc, 0.024, '#c9a548', 6);
+  for (const p of [S, N]) m.blob(p, 0.04, '#a8873a', `pin${p[1]}`, { jit: 0, sub: 1 });
+  // a little desk with a paper map and a pen, and a stool
+  m.at(1.6, 0, 0.55, -0.42);
+  m.box([0, 0.64, 0], 1.12, 0.07, 0.62, '#b5835a'); for (const [a, b] of [[-0.48, -0.23], [0.48, -0.23], [-0.48, 0.23], [0.48, 0.23]]) m.box([a, 0, b], 0.07, 0.64, 0.07, '#6f4d35');
+  m.box([0, 0.5, -0.2], 0.95, 0.04, 0.04, '#6f4d35');
+  m.at(-0.06, 0.71, -0.02, 0.1); m.box([0, 0, 0], 0.66, 0.012, 0.44, '#f6efd9'); // the paper map, with a few lands and a dotted route
+  for (const [x, z, s, c] of [[-0.18, -0.08, 0.1, '#b4c784'], [-0.05, 0.1, 0.07, '#b4c784'], [0.16, -0.05, 0.09, '#b4c784'], [0.2, 0.12, 0.05, '#b4c784'], [-0.22, 0.12, 0.05, '#9fc6d1']]) m.prism([x, 0.012, z], s, s * 0.9, 0.004, 6, c, { spin: x * 9 });
+  for (let i = 0; i < 6; i++) m.box([-0.17 + i * 0.065, 0.017, -0.06 + Math.sin(i * 0.9) * 0.05], 0.025, 0.004, 0.025, '#d96c5b');
+  m.end();
+  m.tube([[0.3, 0.74, 0.12], [0.45, 0.74, -0.02]], 0.016, '#2f3b4a', 6); m.tube([[0.45, 0.74, -0.02], [0.48, 0.74, -0.05]], 0.012, '#c9a548', 5);
+  m.at(0.12, 0, 0.62); m.prism([0, 0.4, 0], 0.22, 0.22, 0.06, 10, '#b5835a', { top: '#c08f63' });
+  for (let i = 0; i < 3; i++) { const a = (i / 3) * Math.PI * 2 + 0.3; m.prism([Math.cos(a) * 0.15, 0, Math.sin(a) * 0.15], 0.03, 0.03, 0.4, 5, '#6f4d35', { lean: [-Math.cos(a) * 0.05, -Math.sin(a) * 0.05] }); }
+  m.end();
+  m.end();
+  // a signpost where the stones arrive, and a lamp
+  m.at(-1.2, 0, -1.95, 0.3); m.box([0, 0, 0], 0.13, 1.35, 0.13, '#8a6446'); m.blob([0, 1.38, 0], 0.08, '#8a6446', 'sp-top', { jit: 0.05 });
+  arrowBoard(m, 1.08, 0.2, 0.62, '#c79a6b'); arrowBoard(m, 0.82, Math.PI + 0.5, 0.55, '#d4ab7d'); arrowBoard(m, 0.56, -1.2, 0.5, '#b88a5c');
+  m.end();
+  lamp(m, 1.1, -2.05);
+  for (const [x, z, col, seed] of [[-1.85, 0.75, '#f19db3', 'tf1'], [-0.6, 2.15, '#f6c453', 'tf2'], [2.2, -0.9, '#b79be0', 'tf3']]) flowers(m, x, z, col, seed);
+  for (let i = 0; i < 34; i++) { const a = q() * Math.PI * 2, d = 0.6 + Math.sqrt(q()) * (TRAVEL.r * 0.88 - 0.6), x = Math.cos(a) * d, z = Math.sin(a) * d;
+    if (Math.hypot(x - 1.4, z - 0.6) > 1.0 && Math.abs(x) > 0.45 && Math.hypot(x, z - 0.15) > 0.7) tuft(m, x, z, `tt${i}`); }
+  m.blob([-2.4, 0.12, -0.8], 0.24, '#bdb49d', 'trk1', { sy: 0.7, jit: 0.3 }); m.blob([2.5, 0.1, 1.2], 0.2, '#c6bea8', 'trk2', { sy: 0.7, jit: 0.3 });
+  m.end();
+  // floating stepping stones from the end of the front path out to the island
+  const from = [Math.sin(TRAVEL.a) * (R + 0.2), Math.cos(TRAVEL.a) * (R + 0.2)], to = travelPoint([0, 0, -TRAVEL.r - 0.15]), sq = rng('steps');
+  for (let i = 0; i < 3; i++) {
+    const t = (i + 0.5) / 3, x = from[0] + (to[0] - from[0]) * t, z = from[1] + (to[2] - from[1]) * t, y = -0.08 - t * 0.2 + Math.sin(i * 2.1) * 0.06;
+    m.at(x, y, z, sq() * 3); islet(m, 0.4 + sq() * 0.06, 0.95, `step${i}`, { n: 7, top: SNOW ? WHITE : '#f0e8d0', side: '#e3d9bc', rim: '#cfc3a4' }); m.end();
+  }
+}
+function buildScene({ yard = [], winter = false, season = 'default', bloom = 'current' } = {}) {
+  SNOW = winter; SEASON = winter ? 'winter' : season; leafN = 0; BLOOM = bloom;
   const m = new Mesh();
   ground(m);
   // the ring path round the tree, and paths out to each place
   const ring = Array.from({ length: 34 }, (_, i) => { const a = (i / 34) * Math.PI * 2; return [Math.cos(a) * 4.2, Math.sin(a) * 4.2]; });
   stones(m, ring, 'ring');
   stones(m, line([0, 4.7], [0, 11.4]), 'front');
-  for (const [k, from] of [['cottage', [-3.1, -2.9]], ['yard', [3, -3]], ['box', [4, 1.4]], ['mail', [1, 5.4]], ['pond', [-3.8, 1.9]]]) {
+  stones(m, line([0.75, 9.75], TRAVEL.land, 0.7).map(([x, z], i, a) => [x, z - Math.sin((i / a.length) * Math.PI) * 0.35]), 'to-travel'); // a branch off the front path to the floating stones
+  travelIsland(m);
+  for (const [k, from] of [['cottage', [-3.1, -2.9]], ['yard', [3, -3]], ['mail', [1, 5.4]], ['pond', [-3.8, 1.9]]]) {
     const to = SPOT[k], t = k === 'pond' ? 0.68 : 0.78; stones(m, line(from, [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]), k);
   }
   cottage(m, SPOT.cottage[0], SPOT.cottage[1], 0.7);
@@ -212,11 +369,8 @@ function buildScene({ yard = [], winter = false } = {}) {
     fullTree(m, yx + Math.cos(a) * d, yz + Math.sin(a) * d, t.state === 'fruit' ? 7 : Math.max(3, t.good), { fruit: t.fruit, seed: t.seed, withered: t.state !== 'fruit', s: n < 5 ? 0.52 : n < 9 ? 0.43 : 0.36 });
   });
   if (!n) { flowers(m, yx - 0.8, yz, '#f6c453', 'plot1'); flowers(m, yx + 0.8, yz + 0.4, '#f19db3', 'plot2'); }
-  // a little pavilion for the mystery box
-  const [bx, bz] = SPOT.box;
-  m.prism([bx, 0, bz], 1.7, 1.7, 0.2, 8, '#d9cfb4', { top: '#ece3ca' });
-  for (let i = 0; i < 8; i += 2) { const a = (i / 8) * Math.PI * 2 + 0.39; m.box([bx + Math.cos(a) * 1.35, 0.2, bz + Math.sin(a) * 1.35], 0.16, 1.9, 0.16, '#f2ead4'); }
-  m.prism([bx, 2.1, bz], 1.95, 1.85, 0.14, 8, '#f2ead4'); m.prism([bx, 2.24, bz], 1.85, 0, 1.15, 8, SNOW ? WHITE : '#c97352'); m.blob([bx, 3.45, bz], 0.14, '#f3d27a', 'finial');
+  // where the mystery box's pavilion stood: lawn, a bush and two clumps of flowers
+  flowers(m, 6.5, 2.0, '#f6c453', 'was-box1'); flowers(m, 7.7, 3.5, '#b79be0', 'was-box2'); bush(m, 6.1, 3.3, 0.9);
   mailbox(m, SPOT.mail[0], SPOT.mail[1], -0.5);
   arch(m, 0, 10.6, 0);
   bench(m, -2.6, 5.4, 0.5); bench(m, 5.2, -1.2, -1.3);
@@ -229,23 +383,24 @@ function buildScene({ yard = [], winter = false } = {}) {
     const a = (i / 38) * Math.PI * 2 + q() * 0.08, d = R * (0.86 + q() * 0.09), x = Math.cos(a) * d, z = Math.sin(a) * d;
     if (z > 8.5 && Math.abs(x) < 3.4) continue;
     if (Math.hypot(x - yx, z - yz) < 3.5) continue;
-    if (i % 5 === 0) roundTree(m, x, z, 0.85 + q() * 0.35, 'blossom'); else if (i % 3 === 0) roundTree(m, x, z, 0.75 + q() * 0.45, 'green'); else pine(m, x, z, 0.75 + q() * 0.55);
+    if (Math.hypot(x - TRAVEL.land[0], z - TRAVEL.land[1]) < 2.4) continue; // where the stepping stones start
+    if (i % 5 === 0) leafTree(m, x, z, 0.85 + q() * 0.35, 'blossom'); else if (i % 3 === 0) leafTree(m, x, z, 0.75 + q() * 0.45, 'green'); else pine(m, x, z, 0.75 + q() * 0.55);
   }
-  roundTree(m, -9.2, -0.8, 1, 'green'); roundTree(m, 8.9, 5.2, 0.9, 'blossom'); pine(m, -3.2, -8.4, 1); roundTree(m, -0.6, -8.8, 1.1, 'blossom'); roundTree(m, 8.6, -0.6, 0.8, 'green'); pine(m, -8.4, 6.2, 0.9);
+  leafTree(m, -9.2, -0.8, 1, 'green'); leafTree(m, 8.9, 5.2, 0.9, 'blossom'); pine(m, -3.2, -8.4, 1); leafTree(m, -0.6, -8.8, 1.1, 'blossom'); leafTree(m, 8.6, -0.6, 0.8, 'green'); pine(m, -8.4, 6.2, 0.9);
   const colours = ['#f6c453', '#f19db3', '#b79be0', '#f4f0de', '#ef7f6b'];
-  [[-4.4, -6.9], [-1.6, -6], [2, -7.4], [-8.2, -2.8], [-4.6, 7.6], [-6.9, 6], [5.6, 6.2], [7.9, 6.2], [8.8, 2], [3, 9.4], [-9.4, 1.8], [-3.2, 9.6], [2.4, -5], [-5.7, 0.2]].forEach(([x, z], i) => flowers(m, x, z, colours[i % 5], `fl${i}`));
+  [[-4.4, -6.9], [-1.6, -6], [2, -7.4], [-8.2, -2.8], [-4.6, 7.6], [-6.9, 6], [5.6, 6.2], [7.9, 6.2], [8.8, 2], [3.1, 11.2], [-9.4, 1.8], [-3.2, 9.6], [2.4, -5], [-5.7, 0.2]].forEach(([x, z], i) => flowers(m, x, z, colours[i % 5], `fl${i}`));
   for (const [x, z, s] of [[-5, -2.6, 1], [-8.6, -5.4, 1.2], [1.6, -6.4, 0.9], [-2, 7.2, 0.8], [4.8, 8.6, 1.1], [9.6, -2.6, 1], [-7.6, 0.6, 0.8], [6.1, 5.1, 0.7]]) bush(m, x, z, s);
-  for (let i = 0; i < 340; i++) { const a = q() * Math.PI * 2, d = Math.sqrt(q()) * R * 0.95, x = Math.cos(a) * d, z = Math.sin(a) * d; if (Math.abs(d - 4.2) > 0.55 && Math.hypot(x - SPOT.pond[0], z - SPOT.pond[1]) > 2.1 && Math.hypot(x - bx, z - bz) > 2 && Math.hypot(x - SPOT.cottage[0], z - SPOT.cottage[1]) > 2.4) tuft(m, x, z, `t${i}`); }
+  for (let i = 0; i < 340; i++) { const a = q() * Math.PI * 2, d = Math.sqrt(q()) * R * 0.95, x = Math.cos(a) * d, z = Math.sin(a) * d; if (Math.abs(d - 4.2) > 0.55 && Math.hypot(x - SPOT.pond[0], z - SPOT.pond[1]) > 2.1 && Math.hypot(x - GIFT[0], z - GIFT[1]) > 0.6 && Math.hypot(x - SPOT.cottage[0], z - SPOT.cottage[1]) > 2.4) tuft(m, x, z, `t${i}`); }
   for (const [x, z, r] of [[-9, 3.8, 0.4], [3.6, -9, 0.5], [9.8, 3.8, 0.35], [-4.5, 5.4, 0.28]]) m.blob([x, r * 0.5, z], r, '#bdb49d', `rk${x}`, { sy: 0.7, jit: 0.3 });
   if (SNOW) snowman(m, -4.5, 7.1);
   // the raised bed the tree grows in
   m.prism([0, 0, 0], 2.05, 1.95, 0.34, 18, '#d9cfb4', { top: '#e6dcc2' }); m.prism([0, 0.34, 0], 1.66, 1.66, 0.03, 18, SNOW ? '#eef2f1' : '#9db574', { top: SNOW ? '#eef2f1' : '#9db574' });
   if (!SNOW) { flowers(m, -0.8, 0.5, '#f19db3', 'bed1'); flowers(m, 0.8, -0.5, '#f6c453', 'bed2'); flowers(m, 0.4, 0.8, '#b79be0', 'bed3'); }
-  SNOW = false;
+  SNOW = false; SEASON = 'default'; BLOOM = 'current';
   return m;
 }
 // the tree itself, at any stage from seed (0) to fruit (7)
-function fullTree(m, x, z, stage, { wilt = false, withered = false, hero = false, fruit = '#d9483b', seed = 'tree', s = 1, y = 0 } = {}) {
+function fullTreeBody(m, x, z, stage, { wilt = false, withered = false, hero = false, fruit = '#d9483b', seed = 'tree', s = 1, y = 0 } = {}) {
   const q = rng(seed), leaf = (i) => (wilt ? DRY : hero ? HERO : LEAF)[i % 4];
   m.at(x, y, z, 0, s);
   if (stage === 0) { m.blob([0, 0.14, 0], 0.7, '#80603f', 'mound', { sy: 0.4 }); m.blob([0.1, 0.52, 0.1], 0.22, '#e0bb77', 'seed', { sy: 0.78, jit: 0.05, sub: 1 }); }
@@ -271,7 +426,7 @@ function fullTree(m, x, z, stage, { wilt = false, withered = false, hero = false
     crowns.forEach(([dx, dy, dz, r], i) => m.blob([dx * k, cy + dy * k, dz * k], r * k, leaf(i), `${seed}c${i}`, { sy: wilt ? 0.84 : 0.94, sub: hero ? 1 : 0, jit: hero ? 0.09 : 0.14 }));
     const surface = (n, fn) => { for (let i = 0; i < n; i++) { const [dx, dy, dz, r] = crowns[i % crowns.length], a = q() * Math.PI * 2, up = -0.35 + q() * 1.25, f = Math.sqrt(Math.max(0, 1 - up * up));
       fn([dx * k + Math.cos(a) * f * r * k * 1.05, cy + dy * k + up * r * k, dz * k + Math.sin(a) * f * r * k * 1.05], i); } };
-    if (stage === 5 || stage === 6) surface(stage === 5 ? 95 : 55, (p, i) => m.blob(p, 0.1 + q() * 0.05, ['#f4a9bd', '#fbdde4', '#f7c3cf'][i % 3], `bl${i}`));
+    if (stage === 5 || stage === 6) surface(stage === 5 ? 95 : 55, (p, i) => m.blob(p, 0.1 + q() * 0.05, BLOSSOM[i % 3], `bl${i}`));
     if (stage === 6) surface(22, (p, i) => m.blob(p, 0.14, '#c3d46a', `bud${i}`, { jit: 0.05 }));
     if (stage === 7) surface(34, (p, i) => { m.blob(p, 0.21, fruit, `fr${i}`, { jit: 0.03, sub: 1 }); m.prism([p[0], p[1] + 0.18, p[2]], 0.02, 0.02, 0.1, 4, '#6f4d35'); });
     m.sway = 0;
@@ -279,16 +434,58 @@ function fullTree(m, x, z, stage, { wilt = false, withered = false, hero = false
   }
   m.end();
 }
-function mysteryGift(m, open, fruit) {
-  const [x, z] = GIFT; m.prism([x, 0, z], 0.95, 0.85, 0.3, 8, '#d9cfb4', { top: '#ece3ca' }); m.at(x, 0.3, z, -0.5, 1.2);
-  m.box([0, 0, 0], 0.95, 0.72, 0.95, '#f6e9c4'); m.box([0, 0, 0], 0.2, 0.73, 0.97, '#d96c5b'); m.box([0, 0, 0], 0.97, 0.728, 0.2, '#d96c5b');
-  if (open) { m.at(-0.8, 0, 0.5, 0.7); m.box([0, 0, 0], 1.05, 0.2, 1.05, '#ecdcb0'); m.end(); m.blob([0, 1.3, 0], 0.42, fruit, 'prize', { jit: 0.02, sub: 1 }); m.prism([0, 1.68, 0], 0.04, 0.04, 0.2, 5, '#6f4d35'); m.blob([0.18, 1.85, 0], 0.15, '#7ea35a', 'pl', { sy: 0.35 }); }
-  else { m.box([0, 0.72, 0], 1.08, 0.2, 1.08, '#ecdcb0'); m.box([0, 0.73, 0], 0.22, 0.2, 1.1, '#d96c5b'); m.blob([-0.18, 1.06, 0], 0.19, '#d96c5b', 'bow1', { sy: 0.6 }); m.blob([0.18, 1.06, 0], 0.19, '#d96c5b', 'bow2', { sy: 0.6 }); }
-  m.end();
+// ---------------------------------------------------------------- the gift delivery (when the tree is fully grown)
+// A little biplane flies half way round the island and drops a gift on a parachute beside the mailbox.
+// These are drawn with a model matrix (they turn, bank and swing), facing +z, with their origin where they pivot.
+function loft(m, sections, col, n = 10) { // a rounded body along z: [z, radius, y]
+  const rings = sections.map(([z, r, y = 0]) => Array.from({ length: n }, (_, i) => { const a = (i / n) * Math.PI * 2; return [Math.cos(a) * r, y + Math.sin(a) * r * 0.92, z]; }));
+  for (let k = 0; k < rings.length - 1; k++) for (let i = 0; i < n; i++) { const j = (i + 1) % n, [z0, , y0] = sections[k], [z1, , y1] = sections[k + 1]; m.quad(rings[k][i], rings[k][j], rings[k + 1][j], rings[k + 1][i], col, [0, ((y0 || 0) + (y1 || 0)) / 2, (z0 + z1) / 2]); }
+  const cap = (ring, [z, , y = 0], dz) => { for (let i = 0; i < n; i++) m.tri(ring[i], ring[(i + 1) % n], [0, y, z + dz], col, [0, y, z - dz * 4]); };
+  cap(rings[0], sections[0], -0.04); cap(rings[rings.length - 1], sections[sections.length - 1], 0.04);
 }
-function cloudMesh(seed, s) { const m = new Mesh(); [[0, 0, 0, 0.9], [0.9, -0.12, 0.1, 0.65], [-0.85, -0.15, -0.05, 0.6], [0.2, 0.35, -0.15, 0.6], [-0.35, 0.2, 0.3, 0.5]].forEach(([x, y, z, r], i) => m.blob([x * s, y * s, z * s], r * s, '#fbf6e6', `${seed}${i}`, { sy: 0.72, sub: i === 0 ? 1 : 0, jit: 0.1 })); return m; }
-
-
+function planeMesh() {
+  const m = new Mesh(), body = '#f3c85a', wing = '#e9775f', wood = '#6f4d35', dark = '#3f463c';
+  loft(m, [[-1.02, 0.05, 0.14], [-0.62, 0.15, 0.06], [-0.1, 0.27], [0.42, 0.3], [0.72, 0.28]], body);
+  m.tube([[0, 0, 0.7], [0, 0, 0.86]], 0.29, dark, 12); // the round nose
+  m.box([0, 0.5, -0.12], 2.7, 0.07, 0.58, wing); m.box([0, -0.25, -0.02], 2.35, 0.07, 0.52, wing); // two wings
+  for (const x of [-0.95, 0.95]) for (const z of [-0.3, 0.12]) m.box([x, -0.18, z], 0.05, 0.69, 0.05, wood); // struts between them
+  for (const x of [-0.17, 0.17]) m.box([x, 0.22, 0.05], 0.04, 0.3, 0.04, wood);
+  m.box([0, 0.1, -0.95], 1.0, 0.05, 0.3, wing); m.box([0, 0.12, -1.0], 0.05, 0.42, 0.3, wing); // the tail
+  for (const x of [-0.26, 0.26]) { m.tube([[x * 0.6, -0.2, 0.32], [x, -0.48, 0.38]], 0.025, wood, 5); m.blob([x, -0.5, 0.38], 0.12, dark, `wheel${x}`, { sy: 1, jit: 0, sub: 1, fixed: true }); }
+  // the courier: blue jacket, red scarf, leather cap and goggles, sitting behind a little windscreen
+  m.box([0, 0.24, -0.1], 0.3, 0.14, 0.02, '#cfe6ec');
+  m.blob([0, 0.26, -0.36], 0.17, '#4a63b8', 'cbody', { sy: 0.9, jit: 0.04, fixed: true });
+  m.blob([0, 0.36, -0.33], 0.13, '#d96c5b', 'scarf', { sy: 0.45, jit: 0.05, fixed: true }); m.tube([[0.05, 0.36, -0.42], [0.14, 0.4, -0.62], [0.2, 0.37, -0.74]], 0.035, '#d96c5b', 5);
+  m.blob([0, 0.52, -0.33], 0.15, '#f1c9a2', 'chead', { jit: 0.03, sub: 1, fixed: true }); m.blob([0, 0.58, -0.36], 0.155, '#8a5c3d', 'ccap', { sy: 0.72, jit: 0.04, sub: 1, fixed: true });
+  for (const x of [-0.06, 0.06]) m.blob([x, 0.56, -0.2], 0.045, '#9cc3c4', `gog${x}`, { jit: 0, fixed: true });
+  return m;
+}
+function propMesh() { const m = new Mesh(); m.blob([0, 0, 0.05], 0.08, '#c9a548', 'hub', { jit: 0, sub: 1, fixed: true }); for (const d of [1, -1]) m.box([0, d > 0 ? 0 : -0.56, 0], 0.11, 0.56, 0.03, '#8a6446'); return m; }
+function giftMesh() { // base at y = 0
+  const m = new Mesh(), paper = '#f6e9c4', [ribbon, , bow] = BLOSSOM;
+  m.box([0, 0, 0], 0.56, 0.5, 0.56, paper, paper); m.box([0, 0, 0], 0.13, 0.505, 0.575, ribbon); m.box([0, 0, 0], 0.575, 0.505, 0.13, ribbon);
+  for (const x of [-0.12, 0.12]) m.blob([x, 0.58, 0], 0.12, bow, `bow${x}`, { sy: 0.6, jit: 0.06 });
+  m.blob([0, 0.55, 0], 0.055, ribbon, 'knot', { jit: 0 });
+  return m;
+}
+const CHUTE = 1.75; // height of the canopy's middle above the gift's base, in the gift's own space (where it swings from)
+function chuteMesh() {
+  const m = new Mesh(), n = 12, rr = 0.88, top = CHUTE + 0.42, rim = CHUTE - 0.1;
+  const at = (i, k) => { const a = (i / n) * Math.PI * 2, f = Math.cos((k / 3) * Math.PI / 2), r = rr * (k ? f : 1); return [Math.cos(a) * r, k === 3 ? top : rim + (top - rim) * Math.sin((k / 3) * Math.PI / 2), Math.sin(a) * r]; };
+  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) { const col = i % 2 ? '#fbf4e4' : BLOSSOM[0], [a, b, c, d] = [at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)];
+    m.quad(a, b, c, d, col, [0, rim - 0.6, 0]); m.quad(a, d, c, b, i % 2 ? '#efe4cf' : '#e895aa', [0, top + 3, 0]); } // outside and inside
+  for (const [x, z] of [[0.26, 0.26], [-0.26, 0.26], [-0.26, -0.26], [0.26, -0.26]]) { const a = Math.atan2(z, x); m.tube([[x, 0.5, z], [Math.cos(a) * rr * 0.97, rim, Math.sin(a) * rr * 0.97]], 0.012, '#f6efe0', 4); }
+  return m;
+}
+function sparkMesh() { // a little four-pointed star, seen from either side
+  const m = new Mesh(), c = '#ffd84a';
+  for (const [u, v] of [[[1, 0, 0], [0, 0, 1]], [[0, 0, 1], [1, 0, 0]]]) {
+    const p = (a, b) => [u[0] * a, b, u[2] * a], O = [0, 0, 0];
+    for (const [a, b] of [[[0, 0.2], [0.06, 0]], [[0.06, 0], [0, -0.2]], [[0, -0.2], [-0.06, 0]], [[-0.06, 0], [0, 0.2]]]) { m.tri(O, p(...a), p(...b), c, [v[0], 0, v[2]]); m.tri(O, p(...b), p(...a), c, [-v[0], 0, -v[2]]); }
+  }
+  return m;
+}
+function cloudMesh(seed, s) { const m = new Mesh(); if (DREAMY) m.sway = -1; [[0, 0, 0, 0.9], [0.9, -0.12, 0.1, 0.65], [-0.85, -0.15, -0.05, 0.6], [0.2, 0.35, -0.15, 0.6], [-0.35, 0.2, 0.3, 0.5]].forEach(([x, y, z, r], i) => m.blob([x * s, y * s, z * s], r * s, '#fbf6e6', `${seed}${i}`, { sy: 0.72, sub: i === 0 ? 1 : 0, jit: 0.1 })); m.sway = 0; return m; }
 // ---------------------------------------------------------------- the hero the app mounts
 const VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec3 aCol; layout(location=3) in float aSway;
@@ -318,14 +515,230 @@ void main() {
 }`;
 const DFS = `#version 300 es
 precision highp float; void main() {}`;
+// ---------------------------------------------------------------- the Dreamy look (Faceted above is unchanged)
+// Same light and colours (at noon), smooth normals, a soft rim of light, undersides softening into the sky; then a
+// glow on the brightest parts, added as a last pass. The sky itself is painted behind the page (see SKIES). Colours leave premultiplied, so the page's
+// sky shows through wherever the clouds melt away.
+const SOFT_VS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor; layout(location=2) in vec3 aCol; layout(location=3) in float aSway;
+uniform mat4 uVP, uLight; uniform vec3 uOffset; uniform float uTime, uYaw;
+out vec3 vNor, vCol, vWorld; out vec4 vShadow; out float vCloud;
+vec3 turn(vec3 v) { float c = cos(uYaw), s = sin(uYaw); return vec3(v.x * c + v.z * s, v.y, -v.x * s + v.z * c); }
+void main() {
+  vec3 p = turn(aPos) + uOffset; float sw = max(aSway, 0.0);
+  p.x += sin(uTime * 1.4 + aPos.z * 0.8 + aPos.y) * sw * 0.05;
+  p.z += cos(uTime * 1.1 + aPos.x * 0.7) * sw * 0.035;
+  vCloud = aSway < 0.0 ? 1.0 : 0.0;
+  if (aSway < 0.0) p.y += sin(uTime * 0.3 + aPos.x * 0.12 + aPos.z * 0.09) * 0.1; // clouds breathe a little
+  vNor = turn(aNor); vCol = aCol; vWorld = p; vShadow = uLight * vec4(p, 1.0); gl_Position = uVP * vec4(p, 1.0);
+}`;
+const SOFT_FS = `#version 300 es
+precision highp float; precision highp sampler2DShadow;
+in vec3 vNor, vCol, vWorld; in vec4 vShadow; in float vCloud;
+uniform sampler2DShadow uShadow; uniform vec3 uDir, uEye, uAmbLo, uAmbHi, uSunCol, uCloudHi, uCloudLo, uFog; uniform vec2 uRes; uniform float uNight; uniform int uTaps;
+out vec4 o;
+bool near(vec3 a, vec3 b) { return all(lessThan(abs(a - b), vec3(0.012))); }
+void main() {
+  vec3 n = normalize(vNor), s = vShadow.xyz / vShadow.w * 0.5 + 0.5;
+  float lit = 1.0;
+  if (s.x > 0.0 && s.x < 1.0 && s.y > 0.0 && s.y < 1.0 && s.z < 1.0) {
+    float sum = 0.0, count = 0.0;
+    for (int x = -uTaps; x <= uTaps; x++) for (int y = -uTaps; y <= uTaps; y++) { sum += texture(uShadow, vec3(s.xy + vec2(x, y) * (3.0 / float(uTaps)) / 2048.0, s.z - 0.0018)); count += 1.0; }
+    lit = sum / count;
+  }
+  float sun = max(dot(n, uDir), 0.0) * lit, up = n.y * 0.5 + 0.5, a = 1.0;
+  vec3 col;
+  if (vCloud > 0.5) { // clouds: bright and soft, tinted by the hour
+    float l = 0.6 + 0.36 * up + 0.24 * sun;
+    col = mix(uCloudLo, uCloudHi, smoothstep(0.62, 1.08, l)) * min(l + 0.1, 1.06);
+    vec2 uv = gl_FragCoord.xy / uRes, e = min(uv, 1.0 - uv) * vec2(uRes.x / uRes.y, 1.0); // melt at the picture's edges
+    a = smoothstep(0.0, 0.16, e.x) * smoothstep(0.0, 0.18, uv.y) * smoothstep(0.0, 0.06, 1.0 - uv.y);
+  } else {
+    col = vCol * (mix(uAmbLo, uAmbHi, up) + uSunCol * sun); // at noon these are exactly the Faceted lights
+    float rim = pow(1.0 - max(dot(n, normalize(uEye - vWorld)), 0.0), 3.0);
+    col += mix(vec3(1.0, 0.96, 0.92), uCloudHi, uNight) * rim * 0.16;
+    if (near(vCol, vec3(1.0, 0.906, 0.659))) col = mix(col, vec3(1.3, 1.12, 0.78), uNight); // lamps light up at night
+    if (near(vCol, vec3(0.612, 0.765, 0.769))) col = mix(col, vec3(1.15, 0.92, 0.6), uNight * 0.9); // and the cottage windows
+    float under = 1.0 - smoothstep(-7.5, -0.9, vWorld.y); // the undersides soften into the sky and melt away at the tip
+    col = mix(col, uFog * (0.88 + 0.12 * up), under * 0.6);
+    a = smoothstep(-8.4, -4.2, vWorld.y);
+  }
+  o = vec4(col * a, a);
+}`;
+const QUAD_VS = `#version 300 es
+out vec2 vUv; void main() { vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); vUv = p; gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+const BRIGHT_FS = `#version 300 es
+precision highp float; uniform sampler2D uTex; in vec2 vUv; out vec4 o;
+void main() {
+  vec2 px = 1.0 / vec2(textureSize(uTex, 0));
+  vec4 c = 0.25 * (texture(uTex, vUv + px * vec2(-1.5, -1.5)) + texture(uTex, vUv + px * vec2(1.5, -1.5)) + texture(uTex, vUv + px * vec2(-1.5, 1.5)) + texture(uTex, vUv + px * vec2(1.5, 1.5)));
+  float k = smoothstep(0.8, 1.05, max(c.r, max(c.g, c.b)));
+  o = c * k;
+}`;
+const BLUR_FS = `#version 300 es
+precision highp float; uniform sampler2D uTex; uniform vec2 uStep; in vec2 vUv; out vec4 o;
+void main() {
+  vec2 d = uStep / vec2(textureSize(uTex, 0));
+  o = texture(uTex, vUv) * 0.227;
+  o += (texture(uTex, vUv + d) + texture(uTex, vUv - d)) * 0.1945 + (texture(uTex, vUv + d * 2.0) + texture(uTex, vUv - d * 2.0)) * 0.1216;
+  o += (texture(uTex, vUv + d * 3.0) + texture(uTex, vUv - d * 3.0)) * 0.054 + (texture(uTex, vUv + d * 4.0) + texture(uTex, vUv - d * 4.0)) * 0.0162;
+}`;
+const COMP_FS = `#version 300 es
+precision highp float; uniform sampler2D uTex, uBloom; in vec2 vUv; out vec4 o;
+void main() {
+  vec4 c = texture(uTex, vUv), b = texture(uBloom, vUv) * 0.75;
+  float ba = clamp(max(b.r, max(b.g, b.b)), 0.0, 1.0);
+  o = vec4(c.rgb + b.rgb - c.rgb * b.rgb, c.a + ba - c.a * ba); // the glow, screened on: brighter, never past white
+}`;
+// The same two vertex shaders with a model matrix instead of a turn and an offset: for things that bank and swing.
+const withModel = (vs) => { const out = vs.replace('uniform mat4 uVP, uLight;', 'uniform mat4 uVP, uLight, uModel;').replace('vec3 p = turn(aPos) + uOffset;', 'vec3 p = (uModel * vec4(aPos, 1.0)).xyz;').replace('vNor = turn(aNor);', 'vNor = mat3(uModel) * aNor;');
+  if ((out.match(/uModel/g) || []).length !== 3) throw new Error('withModel: shader changed'); return out; };
+const MVS = withModel(VS), MSOFT_VS = withModel(SOFT_VS);
+// The globe on the travel island: a sphere that turns about its tilted axis, its continents read from a map picture
+// (equirectangular, north at the top). Lit exactly like everything else.
+const GVS = `#version 300 es
+layout(location=0) in vec3 aPos; layout(location=1) in vec3 aNor;
+uniform mat4 uVP, uLight, uModel;
+out vec3 vNor, vObj; out vec4 vShadow;
+void main() { vec4 p = uModel * vec4(aPos, 1.0); vObj = aPos; vNor = mat3(uModel) * aNor; vShadow = uLight * p; gl_Position = uVP * p; }`;
+const GFS = `#version 300 es
+precision highp float; precision highp sampler2DShadow;
+in vec3 vNor, vObj; in vec4 vShadow; uniform sampler2DShadow uShadow; uniform sampler2D uLand; uniform vec3 uDir, uTint; uniform int uTaps;
+out vec4 o;
+void main() {
+  vec3 d = normalize(vObj);
+  vec2 uv = vec2(atan(-d.z, d.x) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.y, -1.0, 1.0)) / 3.1415927), uv2 = vec2(fract(uv.x + 0.5), uv.y);
+  vec2 gx = dFdx(uv), gy = dFdy(uv), gx2 = dFdx(uv2), gy2 = dFdy(uv2);
+  if (abs(gx.x) + abs(gy.x) > abs(gx2.x) + abs(gy2.x)) { gx = gx2; gy = gy2; } // no seam where the map's edges meet
+  vec3 col = textureGrad(uLand, uv, gx, gy).rgb;
+  vec3 n = normalize(vNor), s = vShadow.xyz / vShadow.w * 0.5 + 0.5;
+  float lit = 1.0;
+  if (s.x > 0.0 && s.x < 1.0 && s.y > 0.0 && s.y < 1.0 && s.z < 1.0) {
+    float sum = 0.0, count = 0.0;
+    for (int x = -uTaps; x <= uTaps; x++) for (int y = -uTaps; y <= uTaps; y++) { sum += texture(uShadow, vec3(s.xy + vec2(x, y) * (2.2 / float(uTaps)) / 2048.0, s.z - 0.0018)); count += 1.0; }
+    lit = sum / count;
+  }
+  vec3 hemi = mix(vec3(0.50, 0.47, 0.42), vec3(0.66, 0.70, 0.70), n.y * 0.5 + 0.5);
+  o = vec4(col * (hemi + vec3(0.46, 0.41, 0.29) * max(dot(n, uDir), 0.0) * lit) * uTint, 1.0);
+}`;
+// The globe's map picture: sea, a faint grid, land, and ice at the poles. Coastlines from WorldMap (world-110m.js) if it's there.
+function landPicture() {
+  const W = 1024, H = 512, c = document.createElement('canvas'); c.width = W; c.height = H;
+  const x = c.getContext('2d'), at = (lon, lat) => [(lon + 180) / 360 * W, (90 - lat) / 180 * H];
+  x.fillStyle = '#7fb3cf'; x.fillRect(0, 0, W, H);
+  x.strokeStyle = '#8fc0d8'; x.lineWidth = 1.5;
+  for (let lon = -180; lon < 180; lon += 30) { x.beginPath(); x.moveTo(at(lon, 0)[0], 0); x.lineTo(at(lon, 0)[0], H); x.stroke(); }
+  for (let lat = -60; lat <= 60; lat += 30) { x.beginPath(); x.moveTo(0, at(0, lat)[1]); x.lineTo(W, at(0, lat)[1]); x.stroke(); }
+  const land = window.WorldMap ? WorldMap.land() : [];
+  for (const { rings, ice } of land) {
+    x.beginPath(); for (const r of rings) r.forEach(([lon, lat], i) => { const [px, py] = at(lon, lat); i ? x.lineTo(px, py) : x.moveTo(px, py); });
+    x.fillStyle = ice ? '#f3f5ef' : '#c6d690'; x.fill('evenodd'); x.strokeStyle = ice ? '#e2e8de' : '#e9e3bf'; x.lineWidth = 1.2; x.stroke();
+  }
+  if (land.length) { x.fillStyle = '#eef1ea'; x.fillRect(0, at(0, -84.5)[1], W, H); } // the last bit of Antarctica, round the pole
+  return c;
+}
+const rotY = (a) => { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c, 0, -s, 0, 0, 1, 0, 0, s, 0, c, 0, 0, 0, 0, 1]); };
+const tr = (x, y, z) => new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1]);
+const scl = (x, y, z) => new Float32Array([x, 0, 0, 0, 0, y, 0, 0, 0, 0, z, 0, 0, 0, 0, 1]);
+const rotZ = (a) => { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]); };
+const place = ([x, y, z], k) => new Float32Array([k, 0, 0, 0, 0, k, 0, 0, 0, 0, k, 0, x, y, z, 1]);
+const GLOBE_DAY = 48; // seconds for one turn, west to east
 const SIZE = 2048, SUN = V.norm([-0.55, 0.78, 0.38]);
 const lightVP = mul(ortho(16, 1, 80), lookAt([SUN[0] * 36, SUN[1] * 36, SUN[2] * 36], [0, 0, 0]));
+const lightFrom = (dir) => mul(ortho(16, 1, 80), lookAt([dir[0] * 36, dir[1] * 36, dir[2] * 36], [0, 0, 0]));
+
+// ---------------------------------------------------------------- Dreamy skies, following the time of day
+// Page colours (top, middle, bottom) at key hours; in between they blend. Pastel: blue overhead, lilac, pink at
+// the horizon. Sapphire: deep blue to light blue.
+const SKIES = {
+  pastel: [[0, '#1c2250', '#383a77', '#6a5894'], [4.5, '#26306a', '#4d4a8a', '#8f6fa6'], [6, '#7a93d2', '#c3b0de', '#ffcfc4'], [7.5, '#93b9e6', '#c9bde6', '#f8cad6'], [12, '#96c2ec', '#c8bfe8', '#f6c8d8'],
+    [16.5, '#93b6e4', '#cbb9e3', '#f8c6cf'], [18.5, '#8193d0', '#d4a6cf', '#ffc2a4'], [19.5, '#545a9a', '#9a78b4', '#eba8b4'], [21, '#262c60', '#46427f', '#7a5f99'], [24, '#1c2250', '#383a77', '#6a5894']],
+  sapphire: [[0, '#060d2b', '#0f2054', '#273f7c'], [4.5, '#0c1a46', '#1d3a7a', '#3f5f9e'], [6, '#27509e', '#6f9ad6', '#f0cfb6'], [7.5, '#1d57ad', '#5b9ae0', '#b9def5'], [12, '#1a4fa6', '#4f8fdc', '#a9d8f6'],
+    [16.5, '#1d52a6', '#5591da', '#b5dcf4'], [18.5, '#1a3d84', '#5f78c0', '#f3b58e'], [19.5, '#12296a', '#34509a', '#8a7cb6'], [21, '#0a1640', '#162c66', '#34508e'], [24, '#060d2b', '#0f2054', '#273f7c']],
+};
+// The island's light at key hours: ground and sky light, the sun (or moon) colour, cloud light and shade, and how
+// much of the night there is (stars, lamps). Noon is exactly the Faceted light.
+const LIGHTS = [
+  [0, [0.24, 0.26, 0.40], [0.36, 0.40, 0.58], [0.12, 0.14, 0.22], [0.46, 0.49, 0.68], [0.26, 0.28, 0.44], 1],
+  [4.6, [0.24, 0.26, 0.40], [0.36, 0.40, 0.58], [0.12, 0.14, 0.22], [0.46, 0.49, 0.68], [0.26, 0.28, 0.44], 1],
+  [5.4, [0.30, 0.28, 0.42], [0.42, 0.42, 0.60], [0.18, 0.14, 0.20], [0.70, 0.66, 0.80], [0.46, 0.44, 0.62], 0.45],
+  [6.3, [0.50, 0.43, 0.45], [0.67, 0.59, 0.66], [0.62, 0.39, 0.25], [1.0, 0.88, 0.84], [0.74, 0.64, 0.78], 0],
+  [7.6, [0.50, 0.45, 0.43], [0.66, 0.64, 0.66], [0.56, 0.42, 0.26], [1.0, 0.96, 0.92], [0.79, 0.78, 0.90], 0],
+  [10, [0.50, 0.47, 0.42], [0.66, 0.70, 0.70], [0.46, 0.41, 0.29], [1.0, 0.985, 0.96], [0.79, 0.80, 0.92], 0],
+  [15.5, [0.50, 0.47, 0.42], [0.66, 0.70, 0.70], [0.46, 0.41, 0.29], [1.0, 0.985, 0.96], [0.79, 0.80, 0.92], 0],
+  [17.3, [0.50, 0.45, 0.43], [0.66, 0.64, 0.66], [0.56, 0.42, 0.26], [1.0, 0.95, 0.90], [0.79, 0.76, 0.88], 0],
+  [18.5, [0.50, 0.43, 0.45], [0.67, 0.59, 0.66], [0.62, 0.39, 0.25], [1.0, 0.86, 0.82], [0.72, 0.62, 0.78], 0],
+  [19.5, [0.30, 0.28, 0.42], [0.42, 0.42, 0.60], [0.18, 0.14, 0.20], [0.70, 0.66, 0.80], [0.46, 0.44, 0.62], 0.45],
+  [21, [0.24, 0.26, 0.40], [0.36, 0.40, 0.58], [0.12, 0.14, 0.22], [0.46, 0.49, 0.68], [0.26, 0.28, 0.44], 1],
+  [24, [0.24, 0.26, 0.40], [0.36, 0.40, 0.58], [0.12, 0.14, 0.22], [0.46, 0.49, 0.68], [0.26, 0.28, 0.44], 1],
+];
+const lerp = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const between = (keys, h) => { let i = 0; while (i < keys.length - 2 && keys[i + 1][0] <= h) i++; const [a, b] = [keys[i], keys[i + 1]], t = (h - a[0]) / (b[0] - a[0] || 1); return [a, b, Math.max(0, Math.min(1, t))]; };
+function skyAt(kind, hour) {
+  const h = ((hour % 24) + 24) % 24;
+  const [a, b, t] = between(SKIES[kind] || SKIES.pastel, h), page = [1, 2, 3].map((k) => lerp(rgb(a[k]), rgb(b[k]), t));
+  const [la, lb, lt] = between(LIGHTS, h), L = [1, 2, 3, 4, 5].map((k) => lerp(la[k], lb[k], lt)), night = la[6] + (lb[6] - la[6]) * lt;
+  // the sun crosses the sky from 6 to 18.5, the moon at night; shadows follow whichever is up
+  const sd = Math.max(0, Math.min(1, (h - 5.6) / 13.3)) * Math.PI, sun = V.norm([-Math.cos(sd) * 0.85, 0.3 + 0.62 * Math.sin(sd), 0.4]);
+  const md = (((h - 18.6 + 24) % 24) / 11.6) * Math.PI, moon = V.norm([-Math.cos(md) * 0.7, 0.38 + 0.5 * Math.max(0, Math.sin(md)), -0.3]);
+  const dir = V.norm(lerp(sun, moon, night));
+  if (kind === 'sapphire') { L[0] = [L[0][0] * 0.95, L[0][1] * 0.98, L[0][2] * 1.05]; L[1] = [L[1][0] * 0.95, L[1][1] * 0.98, L[1][2] * 1.05]; } // a touch cooler
+  return { h, kind, page, ambLo: L[0], ambHi: L[1], sunCol: L[2], cloudHi: L[3], cloudLo: L[4], night, dir, fog: lerp(page[1], page[2], 0.55) };
+}
+// The sky behind the page: one still canvas, fixed to the window, redrawn only when the hour or the size changes.
+function makeSky() {
+  const c = document.createElement('canvas');
+  c.className = 'g3-sky'; c.setAttribute('aria-hidden', 'true');
+  Object.assign(c.style, { position: 'fixed', top: '0', left: '0', width: '100vw', height: '100lvh', zIndex: '-1', pointerEvents: 'none' });
+  const x = c.getContext('2d'); let sig = '';
+  const css = (v, a = 1) => `rgba(${Math.round(v[0] * 255)},${Math.round(v[1] * 255)},${Math.round(v[2] * 255)},${a})`;
+  function draw(S) {
+    const dpr = Math.min(2, devicePixelRatio || 1), W = Math.round(innerWidth * dpr), H = Math.round((visualViewport ? Math.max(innerHeight, visualViewport.height) : innerHeight) * dpr);
+    const next = `${S.kind}|${S.h.toFixed(2)}|${W}x${H}`; if (next === sig) return; sig = next;
+    if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+    const [top, mid, low] = S.page, m = Math.min(W, H);
+    const g = x.createLinearGradient(0, 0, 0, H); g.addColorStop(0, css(top)); g.addColorStop(0.5, css(mid)); g.addColorStop(1, css(low)); x.fillStyle = g; x.fillRect(0, 0, W, H);
+    const soft = (px, py, r, col, a, k = 0) => { const gr = x.createRadialGradient(px, py, r * k, px, py, r); gr.addColorStop(0, css(col, a)); gr.addColorStop(1, css(col, 0)); x.fillStyle = gr; x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.fill(); };
+    // stars, brighter higher up
+    if (S.night > 0.02) { const q = rng('stars'); for (let i = 0; i < 260; i++) { const sx = q() * W, sy = Math.pow(q(), 1.4) * H * 0.78, r = (0.5 + q() * q() * 1.4) * dpr, a = S.night * (0.35 + q() * 0.65) * (1 - sy / (H * 0.85));
+      x.fillStyle = `rgba(255,252,240,${a.toFixed(3)})`; x.beginPath(); x.arc(sx, sy, r, 0, Math.PI * 2); x.fill(); if (r > 1.3 * dpr) soft(sx, sy, r * 4, [1, 0.98, 0.9], a * 0.25); } }
+    // the sun: a soft round glow that rises on the left and sets on the right, low and warm at either end
+    const sp = (S.h - 5.6) / 13.3;
+    if (sp > 0 && sp < 1) { const sx = W * (0.1 + 0.8 * sp), sy = H * (0.5 - 0.42 * Math.sin(sp * Math.PI)), warm = 1 - Math.sin(sp * Math.PI), fade = Math.min(1, Math.sin(sp * Math.PI) * 4) * (1 - S.night);
+      const col = lerp([1, 0.95, 0.78], [1, 0.74, 0.5], warm), r = m * 0.03;
+      soft(sx, sy, m * 0.3, col, 0.2 * fade); soft(sx, sy, m * 0.1, col, 0.4 * fade); // a warm haze round it
+      const core = x.createRadialGradient(sx, sy, 0, sx, sy, r * 1.3); // a small bright ball that fades at the rim, no hard edge
+      core.addColorStop(0, `rgba(255,255,250,${fade})`); core.addColorStop(0.6, css(lerp(col, [1, 1, 0.97], 0.5), fade)); core.addColorStop(1, css(col, 0));
+      x.fillStyle = core; x.beginPath(); x.arc(sx, sy, r * 1.3, 0, Math.PI * 2); x.fill(); }
+    // the moon, across the night
+    const mp = ((S.h - 18.6 + 24) % 24) / 11.6;
+    if (S.night > 0.02 && mp < 1) { const mx = W * (0.12 + 0.76 * mp), my = H * (0.34 - 0.24 * Math.sin(mp * Math.PI)), r = m * 0.034, a = S.night;
+      soft(mx, my, r * 7, [0.85, 0.88, 1], 0.22 * a); soft(mx, my, r * 2.6, [0.95, 0.95, 1], 0.28 * a);
+      x.fillStyle = css([0.99, 0.97, 0.9], a); x.beginPath(); x.arc(mx, my, r, 0, Math.PI * 2); x.fill();
+      for (const [dx, dy, k] of [[-0.3, -0.2, 0.28], [0.25, 0.3, 0.2], [0.35, -0.35, 0.14]]) { x.fillStyle = css([0.86, 0.85, 0.84], a * 0.55); x.beginPath(); x.arc(mx + dx * r, my + dy * r, r * k, 0, Math.PI * 2); x.fill(); } }
+    // soft cloud banks, low in the sky, and a few small ones higher up; warm at sunrise and sunset, dim at night
+    const warmth = Math.max(0, 1 - Math.abs(S.h - 18.4) / 1.4, 1 - Math.abs(S.h - 6.2) / 1.2);
+    const lit = lerp(lerp([1, 1, 1], lerp([1, 0.88, 0.84], low, 0.25), warmth), lerp(mid, [0.78, 0.8, 0.95], 0.35), S.night), shade = lerp(lit, mid, 0.35), alpha = 0.9 - 0.55 * S.night;
+    const q = rng('banks');
+    for (let i = 0; i < 5; i++) { // high up: long thin wisps, not round puffs
+      const cx = W * (0.06 + i * 0.21 + q() * 0.08), cy = H * (0.1 + q() * 0.26), r = m * (0.035 + q() * 0.025);
+      x.save(); x.translate(cx, cy); x.scale(2.6, 1);
+      for (let k = 0; k < 4; k++) soft((k - 1.5) * r * 1.1, (q() - 0.5) * r * 0.5, r * (0.7 + q() * 0.5), lit, alpha * 0.45, 0.2);
+      x.restore();
+    }
+    for (const [y0, n, size] of [[0.68, 16, 0.11], [0.82, 18, 0.13], [0.95, 14, 0.12]]) {
+      for (let i = 0; i < n; i++) { const px = (i + q() * 0.8) / n * W * 1.1 - W * 0.05, py = H * (y0 + (q() - 0.5) * 0.06), r = m * size * (0.7 + q() * 0.6);
+        soft(px, py + r * 0.25, r * 1.1, shade, alpha * 0.55, 0.2); soft(px, py, r, lit, alpha * 0.8, 0.35); } }
+  }
+  return { el: c, draw };
+}
 const ICON = {
   tree: '<svg viewBox="0 0 24 24"><path d="M12 21v-6"/><path d="M12 3a5 5 0 0 0-4.6 7A3.8 3.8 0 0 0 9 17h6a3.8 3.8 0 0 0 1.6-7A5 5 0 0 0 12 3z"/></svg>',
   tasks: '<svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="m9 15 2 2 4-4"/></svg>',
   yard: '<svg viewBox="0 0 24 24"><path d="M4 21V8l2-3 2 3v13M10 21V8l2-3 2 3v13M16 21V8l2-3 2 3v13M2 12h20M2 17h20"/></svg>',
   box: '<svg viewBox="0 0 24 24"><path d="M4 10h16v10H4zM3 7h18v3H3zM12 7v13"/><path d="M12 7C9 7 7.5 6 8 4.5S11 4 12 7c1-3 3.5-4 4-2.5S15 7 12 7z"/></svg>',
   mail: '<svg viewBox="0 0 24 24"><path d="M3 6h18v12H3z"/><path d="m3 7 9 7 9-7"/></svg>',
+  travel: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z"/></svg>',
 };
 const LOGO = '<svg viewBox="0 0 32 32" width="28" height="28"><path d="M16 29V15" stroke="#8a6446" stroke-width="3" stroke-linecap="round"/><circle cx="16" cy="11" r="8" fill="#7ea35a"/><circle cx="10" cy="15" r="5" fill="#6d9450"/><circle cx="22" cy="15" r="5" fill="#8db165"/><circle cx="19" cy="9" r="2.2" fill="#d9483b"/><circle cx="12" cy="13" r="2" fill="#d9483b"/></svg>';
 const PLACES = {
@@ -333,8 +746,9 @@ const PLACES = {
   tree: { at: [0, 6, 0], look: [0, 4.2, 0], dist: 27, yaw: 0.18, pitch: 0.5 },
   tasks: { at: [SPOT.cottage[0], 3.9, SPOT.cottage[1]], look: [SPOT.cottage[0], 1, SPOT.cottage[1]], dist: 21, yaw: 0.35, pitch: 0.55 },
   yard: { at: [SPOT.yard[0] + 1.4, 2.4, SPOT.yard[1] + 0.6], look: [SPOT.yard[0], 0.6, SPOT.yard[1]], dist: 18, yaw: 0.65, pitch: 0.82 },
-  box: { at: [GIFT[0], 2.5, GIFT[1]], look: [GIFT[0], 1.0, GIFT[1]], dist: 15, yaw: 0.2, pitch: 0.52 },
+  box: { at: [GIFT[0], 1.25, GIFT[1]], look: [GIFT[0], 0.5, GIFT[1]], dist: 13, yaw: Math.atan2(GIFT[0], GIFT[1]) + 0.35, pitch: 0.5 }, // the delivered gift
   mail: { at: [SPOT.mail[0], 1.9, SPOT.mail[1]], look: [SPOT.mail[0], 0.8, SPOT.mail[1]], dist: 17, yaw: 0.15, pitch: 0.55 },
+  travel: { at: travelPoint([0, 2.15, 0.15]), look: travelPoint([0.4, 0.5, 0.2]), dist: 15, yaw: TRAVEL.rot + 0.55, pitch: 0.5 },
 };
 const HOME = { target: [0, -1.1, 0.6], dist: 54, pitch: 0.66 };
 const TREE_SCALE = [2.0, 2.0, 1.9, 1.7, 1.65, 1.62, 1.6, 1.62], TREE_TOP = [2.0, 3.0, 4.3, 5.6, 6.9, 7.7, 8.4, 8.7];
@@ -356,14 +770,41 @@ function createHero() {
     for (const [type, code] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const sh = gl.createShader(type); gl.shaderSource(sh, code); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh)); gl.attachShader(p, sh); }
     gl.linkProgram(p);
     if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
-    const u = {}; for (const n of ['uVP', 'uLight', 'uOffset', 'uTime', 'uYaw', 'uShadow', 'uDir', 'uTaps']) u[n] = gl.getUniformLocation(p, n);
+    const u = {}; for (const n of ['uVP', 'uLight', 'uOffset', 'uTime', 'uYaw', 'uShadow', 'uDir', 'uTaps', 'uModel', 'uLand', 'uEye', 'uTex', 'uBloom', 'uStep', 'uRes', 'uAmbLo', 'uAmbHi', 'uSunCol', 'uCloudHi', 'uCloudLo', 'uFog', 'uNight', 'uTint']) u[n] = gl.getUniformLocation(p, n);
     return { p, u };
   };
-  const main = program(VS, FS), depth = program(VS, DFS);
+  const main = program(VS, FS), depth = program(VS, DFS), gmain = program(GVS, GFS), gdepth = program(GVS, DFS); main.lit = true;
+  main.model = program(MVS, FS); main.model.lit = true; depth.model = program(MVS, DFS);
+  // the Dreamy look's programs and off-screen pictures, made the first time it's used
+  let fx = null;
+  function effects(w, h) {
+    if (!fx) {
+      const smain = program(SOFT_VS, SOFT_FS), sdepth = program(SOFT_VS, DFS); smain.lit = true;
+      smain.model = program(MSOFT_VS, SOFT_FS); smain.model.lit = true; sdepth.model = program(MSOFT_VS, DFS);
+      fx = { main: smain, depth: sdepth, bright: program(QUAD_VS, BRIGHT_FS), blur: program(QUAD_VS, BLUR_FS), comp: program(QUAD_VS, COMP_FS), vao: gl.createVertexArray(), w: 0, h: 0, things: [] };
+      fx.samples = Math.min(4, gl.getParameter(gl.MAX_SAMPLES));
+    }
+    if (fx.w !== w || fx.h !== h) {
+      for (const [kind, o] of fx.things) kind === 'fb' ? gl.deleteFramebuffer(o) : kind === 'rb' ? gl.deleteRenderbuffer(o) : gl.deleteTexture(o);
+      fx.things = []; fx.w = w; fx.h = h;
+      const keep = (kind, o) => { fx.things.push([kind, o]); return o; };
+      const pic = (pw, ph) => { const tex = keep('tex', gl.createTexture()), fb = keep('fb', gl.createFramebuffer()); gl.bindTexture(gl.TEXTURE_2D, tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, pw, ph, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); return { tex, fb, w: pw, h: ph }; };
+      const ms = keep('fb', gl.createFramebuffer()), colour = keep('rb', gl.createRenderbuffer()), deep = keep('rb', gl.createRenderbuffer());
+      gl.bindRenderbuffer(gl.RENDERBUFFER, colour); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, fx.samples, gl.RGBA8, w, h);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, deep); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, fx.samples, gl.DEPTH_COMPONENT24, w, h);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, ms); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, colour); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, deep);
+      const qw = Math.max(1, Math.round(w / 4)), qh = Math.max(1, Math.round(h / 4));
+      Object.assign(fx, { ms, scene: pic(w, h), a: pic(qw, qh), b: pic(qw, qh) });
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+    return fx;
+  }
   const upload = (mesh, old) => {
     if (old) { gl.deleteBuffer(old.buf); gl.deleteVertexArray(old.vao); }
     const vao = gl.createVertexArray(), buf = gl.createBuffer();
-    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh.v), gl.STATIC_DRAW);
+    gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(mesh.dreamy ? smoothMesh(mesh.v, undefined, mesh.hard) : mesh.v), gl.STATIC_DRAW);
     [[0, 3, 0], [1, 3, 12], [2, 3, 24], [3, 1, 36]].forEach(([loc, n, off]) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, 40, off); });
     gl.bindVertexArray(null);
     return { vao, buf, n: mesh.v.length / 10 };
@@ -374,13 +815,21 @@ function createHero() {
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, shadowTex, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
-  const clouds = [[-15.5, 3.4, 2, 1.25, 0], [13, 7.2, -9, 1.0, 1.9], [16, 1.8, 7, 0.95, 3.4], [-8, 8.6, -12, 0.9, 5.0]].map(([x, y, z, s, ph], i) => ({ x, y, z, ph, gpu: upload(cloudMesh(`cl${i}`, s)) }));
+  // the globe: a round mesh, and its map picture on texture unit 1 (unit 0 holds the shadows)
+  const gm = new Mesh(); gm.blob([0, 0, 0], 1, '#ffffff', 'globe', { jit: 0, sub: 3 }); const globe = upload(gm); gm.dreamy = true; const globeSoft = upload(gm);
+  const landTex = gl.createTexture(); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, landTex);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, landPicture()); gl.generateMipmap(gl.TEXTURE_2D);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  gl.activeTexture(gl.TEXTURE0);
+  const globeAt = travelPoint(GLOBE.at), globeBase = mul(place(globeAt, 1), mul(rotY(TRAVEL.rot), rotZ(-TILT)));
+  const clouds = [[-15.5, 3.4, 2, 1.25, 0], [13, 7.2, -9, 1.0, 1.9], [16, 1.8, 7, 0.95, 3.4], [-8, 8.6, -12, 0.9, 5.0]].map(([x, y, z, s, ph], i) => ({ x, y, z, s, ph, gpu: null }));
+  let lookSig = null, dreamy = false, sky = null, kit = {}, delivery = null, lastStage = null;
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const cam = { target: [...HOME.target], dist: HOME.dist, yaw: -0.45, pitch: HOME.pitch };
   let goal = { target: [...HOME.target], dist: HOME.dist, pitch: HOME.pitch, yaw: 0.18 };
-  let data = null, world = null, tree = null, gift = null, petals = null, snow = null, walkers = [], walkSig = '', worldSig = '', treeSig = '', viewKey = null, tags = [], running = false, onScreen = true, last = 0, dead = false;
+  let frames = 0, fps = 0, fpsAt = 0, lastVP = null, data = null, world = null, tree = null, petals = null, snow = null, walkers = [], walkSig = '', worldSig = '', treeSig = '', viewKey = null, tags = [], running = false, onScreen = true, last = 0, dead = false;
 
-  function visit(key) {
+  function visit(key, { open = true } = {}) {
     const p = PLACES[key];
     if (!p || !data || !data.places.some((x) => x.key === key)) return;
     viewKey = key;
@@ -388,6 +837,51 @@ function createHero() {
     goal = { target: [p.look[0], p.look[1] - (narrow ? 2.2 : 0), p.look[2]], dist: p.dist, pitch: p.pitch, yaw: p.yaw };
     fillPanel();
     start();
+    if (key === 'travel' && open) el.dispatchEvent(new CustomEvent('g3-open', { bubbles: true, detail: { key } })); // the page opens the world map
+  }
+  function deliver() {
+    if (still) { delivery = null; return; } // reduced motion: the gift is simply there
+    if (delivery) return; // already on its way
+    delivery = { t0: null };
+    if (!viewKey && !fingers.size) { const want = Math.atan2(GIFT[0], GIFT[1]) + 0.3; goal = { target: [...HOME.target], dist: HOME.dist, pitch: HOME.pitch, yaw: cam.yaw + Math.atan2(Math.sin(want - cam.yaw), Math.cos(want - cam.yaw)) }; } // turn to face the mailbox
+    start();
+  }
+  // Where everything in the delivery is, u seconds after it began: [mesh, model matrix] pairs
+  const PK = 1.7, GK = 1.15, DROP = 9, AWAY = 5, FALL = 4.9, LAND = DROP + 0.45 + FALL, FLY_Y = 6.4, gAng = Math.atan2(GIFT[1], GIFT[0]), gR = Math.hypot(GIFT[0], GIFT[1]);
+  const planeAt = (u) => { // half way round the island to the mailbox, then up and away
+    if (u <= DROP) { // in from afar, round the outside of the island's edge, then in over the mailbox
+      const s = u / DROP, a = gAng - Math.PI * (1 - s), turnIn = s < 0.62 ? 0 : (x => x * x * (3 - 2 * x))((s - 0.62) / 0.38), far = s < 0.25 ? 9 * (1 - s / 0.25) ** 2 : 0;
+      const out = el.clientWidth < 700 ? 12.8 : 15, r = gR + (out - gR) * (1 - turnIn) + far; // closer in on a phone, so it stays in the picture
+      return [Math.cos(a) * r, FLY_Y + 1.2 * Math.pow(1 - s, 2), Math.sin(a) * r]; }
+    const s = (u - DROP) / AWAY, a = gAng + (u - DROP) * Math.PI / DROP, r = gR + 20 * Math.pow(s, 1.6); return [Math.cos(a) * r, FLY_Y + 6 * Math.pow(s, 1.5), Math.sin(a) * r];
+  };
+  const GS = scl(GK, GK, GK), REST = mul(tr(GIFT[0], 0, GIFT[1]), mul(rotY(-0.4), GS)); // a cartoon-sized plane, so it reads from far off
+  function delivered(t) {
+    const out = [], grown = data && data.stage >= 7 && !data.wilt;
+    if (!grown || !kit.gift) return out;
+    if (!delivery) { out.push([kit.gift, REST]); return out; }
+    if (delivery.t0 === null) delivery.t0 = t;
+    const u = delivery.hold !== undefined ? delivery.hold : t - delivery.t0; // hold: preview only, to look at one moment
+    if (u < DROP + AWAY) {
+      const p = planeAt(u), q = planeAt(u + 0.05), yaw = Math.atan2(q[0] - p[0], q[2] - p[2]), inward = V.norm([-p[0], 0, -p[2]]);
+      const bank = 0.42 * (-Math.cos(yaw) * inward[0] + Math.sin(yaw) * inward[2]), k = Math.min(1, u / 0.8) * Math.min(1, Math.max(0, (DROP + AWAY - u) / 1.5));
+      const M = mul(place([p[0], p[1] + Math.sin(u * 2.2) * 0.12, p[2]], k * PK), mul(rotY(yaw), rotZ(bank)));
+      out.push([kit.plane, M], [kit.prop, mul(M, mul(tr(0, 0, 0.9), rotZ(u * 40)))]);
+    }
+    if (u >= DROP && u < LAND) { // falling under the parachute, swinging a little less as it nears the ground
+      const w = u - DROP, v = Math.max(0, (w - 0.45) / FALL), y0 = FLY_Y - 0.7 - 2.2 * Math.min(w, 0.45) ** 2, y = y0 * (1 - v), calm = 1 - v;
+      const M = mul(tr(GIFT[0] + Math.sin(w * 0.9) * 0.25 * calm, y + CHUTE * GK, GIFT[1]), mul(rotY(-0.4 + Math.sin(w * 0.7) * 0.3 * calm), mul(rotZ(Math.sin(w * 2.1) * 0.22 * calm), mul(tr(0, -CHUTE * GK, 0), GS))));
+      const open = 0.15 + 0.85 * Math.min(1, w / 0.5);
+      out.push([kit.gift, M], [kit.chute, mul(M, mul(tr(0, 0.5, 0), mul(scl(open, open, open), tr(0, -0.5, 0))))]);
+    } else if (u >= LAND) {
+      out.push([kit.gift, REST]);
+      const c = (u - LAND) / 0.8, e = (u - LAND) / 1.3;
+      if (c < 1) out.push([kit.chute, mul(REST, mul(tr(0, 0.5, 0), mul(scl(1 - c, (1 - c) * (1 - c * 0.5), 1 - c), tr(0, -0.5, 0))))]); // the parachute folds away
+      if (e < 1) for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2 + 0.3, r = 0.35 + 0.7 * e; // and a few sparkles
+        out.push([kit.spark, mul(place([GIFT[0] + Math.cos(a) * r, 0.3 + 0.9 * e - 0.35 * e * e + (i % 2) * 0.15, GIFT[1] + Math.sin(a) * r], Math.sin(e * Math.PI) * (i % 2 ? 1.1 : 1.6)), rotY(e * 3 + i))]); }
+      if (u > LAND + 1.3 && u >= DROP + AWAY) delivery = null;
+    }
+    return out;
   }
   function home() { viewKey = null; goal = { target: [...HOME.target], dist: HOME.dist, pitch: HOME.pitch, yaw: cam.yaw }; fillPanel(); }
   function fillPanel() {
@@ -403,13 +897,19 @@ function createHero() {
   function update(next) {
     data = next;
     const winter = !!data.winter, pets = data.pets || {};
-    const ws = JSON.stringify([winter, data.yard.map((t) => [t.state, t.good, t.fruit, t.seed])]);
+    dreamy = data.look === 'dreamy'; DREAMY = dreamy; // meshes built from here on take this look
+    if (lookSig !== data.look) {
+      lookSig = data.look;
+      for (const c of clouds) c.gpu = upload(cloudMesh(`cl${clouds.indexOf(c)}`, c.s), c.gpu);
+      kit = Object.fromEntries([['plane', planeMesh], ['prop', propMesh], ['gift', giftMesh], ['chute', chuteMesh], ['spark', sparkMesh]].map(([k, fn]) => [k, upload(fn(), kit[k])]));
+    }
+    const season = data.season || 'default', bloom = data.flowers || 'current', ws = JSON.stringify([dreamy, winter, season, bloom, data.yard.map((t) => [t.state, t.good, t.fruit, t.seed])]);
     if (ws !== worldSig) {
-      worldSig = ws; world = upload(buildScene({ yard: data.yard, winter }), world);
+      worldSig = ws; world = upload(buildScene({ yard: data.yard, winter, season, bloom }), world);
       if (snow) { gl.deleteBuffer(snow.buf); gl.deleteVertexArray(snow.vao); snow = null; }
       if (winter) snow = upload(snowMesh());
     }
-    const wk = JSON.stringify([data.people, !!pets.cat, !!pets.dog]);
+    const wk = JSON.stringify([dreamy, data.people, !!pets.cat, !!pets.dog]);
     if (wk !== walkSig) { // who walks round the path: you, your buddy, and the pets you picked (each pet follows one of you)
       walkSig = wk;
       for (const w of walkers) { gl.deleteBuffer(w.gpu.buf); gl.deleteVertexArray(w.gpu.vao); }
@@ -422,16 +922,20 @@ function createHero() {
       if (pets.dog) walkers.push(who(upload(dogMesh()), 3, { pet: walkers[two ? 1 : 0], r: 0.34, side: two || !pets.cat ? 1 : -1 }));
       for (const w of walkers) if (w.pet) { w.x += 0.6 * w.side; }
     }
-    const ts = JSON.stringify([data.stage, data.wilt, data.fruit]);
+    const ts = JSON.stringify([dreamy, data.stage, data.wilt, data.fruit]);
     if (ts !== treeSig) {
       treeSig = ts;
       const t = new Mesh(); fullTree(t, 0, 0, data.stage, { wilt: data.wilt, fruit: data.fruit, hero: true, y: 0.34, s: TREE_SCALE[data.stage] }); tree = upload(t, tree);
-      const g = new Mesh(); mysteryGift(g, data.stage >= 7, data.fruit); gift = upload(g, gift);
       const p = new Mesh(), q = rng('petals');
       if (data.stage >= 5 && !data.wilt) for (let i = 0; i < 26; i++) p.blob([(q() - 0.5) * 6, 0, (q() - 0.5) * 6], 0.07, data.stage >= 7 ? '#9dbd6a' : '#f7c3cf', `p${i}`, { sy: 0.25 });
       if (petals) { gl.deleteBuffer(petals.buf); gl.deleteVertexArray(petals.vao); petals = null; }
       if (p.v.length) petals = upload(p);
     }
+    // the tree has just grown up: the gift is on its way (the page can also ask for it with deliver())
+    const grown = data.stage >= 7 && !data.wilt;
+    if (grown && lastStage !== null && lastStage < 7) deliver(); else if (!grown) delivery = null;
+    lastStage = data.stage;
+    DREAMY = false;
     if (who.dataset.html !== data.who) { who.dataset.html = data.who; who.innerHTML = `<div class="g3-face">${LOGO}</div><div>${data.who}</div>`; }
     if (side.dataset.html !== data.side) { side.dataset.html = data.side; side.innerHTML = data.side; }
     const ps = JSON.stringify(data.places);
@@ -456,9 +960,10 @@ function createHero() {
   // sideways drags turn the island (up and down still scrolls the page on a phone); pinch zooms
   const fingers = new Map(); let pinch = 0, idleUntil = 0, downAt = null;
   const rest = () => { idleUntil = performance.now() / 1000 + 4; };
-  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); fingers.set(e.pointerId, [e.clientX, e.clientY]); downAt = [e.clientX, e.clientY]; rest(); if (!viewKey) goal = null; });
+  canvas.addEventListener('pointerdown', (e) => { try { canvas.setPointerCapture(e.pointerId); } catch {} fingers.set(e.pointerId, [e.clientX, e.clientY]); downAt = [e.clientX, e.clientY]; rest(); if (!viewKey) goal = null; });
   canvas.addEventListener('pointermove', (e) => {
-    const old = fingers.get(e.pointerId); if (!old) return;
+    const old = fingers.get(e.pointerId);
+    if (!old) { if (e.pointerType === 'mouse') canvas.style.cursor = overTravel(e) ? 'pointer' : ''; return; }
     fingers.set(e.pointerId, [e.clientX, e.clientY]);
     if (fingers.size === 2) { const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch) cam.dist = Math.max(16, Math.min(70, cam.dist * pinch / d)); pinch = d; return; }
     cam.yaw -= (e.clientX - old[0]) / 170;
@@ -467,7 +972,9 @@ function createHero() {
   const lift_ = (e) => {
     fingers.delete(e.pointerId); pinch = 0; rest();
     // a tap (not a drag) while looking at a place goes back to the whole island
-    if (e.type === 'pointerup' && viewKey && downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 8) home();
+    const tap = e.type === 'pointerup' && downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) < 8;
+    if (tap && overTravel(e)) visit('travel'); // tapping the travel island opens the world map
+    else if (tap && viewKey) home();
     downAt = null;
   };
   // ...and so does a tap anywhere else on the page, or Escape
@@ -520,41 +1027,117 @@ function createHero() {
     for (const w of walkers) { const d = Math.hypot(w.x, w.z); if (d < 2.45) { w.x *= 2.45 / d; w.z *= 2.45 / d; } if (d > R - 1.2) { w.x *= (R - 1.2) / d; w.z *= (R - 1.2) / d; } } // off the raised bed, on the island
   }
 
+  function drawGlobe(prog, matrix, t, L) {
+    if (!data || !data.places.some((p) => p.key === 'travel')) return;
+    gl.useProgram(prog.p);
+    gl.uniformMatrix4fv(prog.u.uVP, false, matrix); gl.uniformMatrix4fv(prog.u.uLight, false, L.vp);
+    const spin = still ? 2.2 : 2.2 + (t / GLOBE_DAY) * Math.PI * 2; // turning anticlockwise seen from above the north pole, like the Earth
+    gl.uniformMatrix4fv(prog.u.uModel, false, mul(globeBase, mul(rotY(spin), place([0, 0, 0], GLOBE.r))));
+    if (prog === gmain) { gl.uniform3fv(prog.u.uDir, L.dir); gl.uniform3fv(prog.u.uTint, L.tint); gl.uniform1i(prog.u.uShadow, 0); gl.uniform1i(prog.u.uLand, 1); gl.uniform1i(prog.u.uTaps, el.clientWidth < 700 ? 1 : 2); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, landTex); gl.activeTexture(gl.TEXTURE0); }
+    const g = dreamy ? globeSoft : globe; gl.bindVertexArray(g.vao); gl.drawArrays(gl.TRIANGLES, 0, g.n);
+  }
+  // Is a point on the screen over the travel island? (for taps, and the pointer on a computer)
+  function overTravel(e) {
+    if (!lastVP || !data || !data.places.some((p) => p.key === 'travel')) return false;
+    const r = canvas.getBoundingClientRect(), v = lastVP, scr = ([x, y, z]) => { const cx = v[0] * x + v[4] * y + v[8] * z + v[12], cy = v[1] * x + v[5] * y + v[9] * z + v[13], cz = v[3] * x + v[7] * y + v[11] * z + v[15];
+      return cz > 0 ? [(cx / cz * 0.5 + 0.5) * r.width, (0.5 - cy / cz * 0.5) * r.height] : null; };
+    const c = scr([TRAVEL.x, TRAVEL.y + 0.6, TRAVEL.z]); if (!c) return false;
+    const edge = Math.max(...[[TRAVEL.r, 0], [-TRAVEL.r, 0], [0, TRAVEL.r], [0, -TRAVEL.r]].map(([dx, dz]) => { const p = scr([TRAVEL.x + dx, TRAVEL.y, TRAVEL.z + dz]); return p ? Math.hypot(p[0] - c[0], p[1] - c[1]) : 0; }));
+    return Math.hypot(e.clientX - r.left - c[0], e.clientY - r.top - c[1]) < edge * 0.95;
+  }
+  // Where the camera is this frame. fit.k and fit.up ease the whole island back a little, only when the travel island
+  // swings round to where it would leave the picture (off the bottom on a computer, off the sides on a phone).
+  const fit = { k: 1, up: 0 };
+  function view(aspect) {
+    const base = cam.dist * Math.max(1, 0.9 / aspect) * (aspect > 1.25 ? 0.84 : 1), dist = base * fit.k, pitch = cam.pitch + (!viewKey && aspect < 0.8 ? 0.13 : 0);
+    const at = [cam.target[0], cam.target[1] + fit.up, cam.target[2]];
+    const eye = [at[0] + dist * Math.cos(pitch) * Math.sin(cam.yaw), at[1] + dist * Math.sin(pitch), at[2] + dist * Math.cos(pitch) * Math.cos(cam.yaw)];
+    return { at, eye, dist, pitch, vp: mul(perspective(0.55, aspect, 1, 400), lookAt(eye, at)) };
+  }
+  const FIT_MAIN = [...Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * Math.PI * 2; return [[Math.cos(a) * R, 0, Math.sin(a) * R], [Math.cos(a) * 11, 4.2, Math.sin(a) * 11], [Math.cos(a) * 10.5, -3, Math.sin(a) * 10.5]]; }).flat()];
+  const FIT_TRAVEL = [...Array.from({ length: 8 }, (_, i) => { const a = (i / 8) * Math.PI * 2; return travelPoint([Math.cos(a) * TRAVEL.r * 0.85, 0.2, Math.sin(a) * TRAVEL.r * 0.85]); }), travelPoint([0, 1.75, 0.15])];
+  function fitHome(dt) {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    let k = 1, up = 0;
+    if (w && h && !viewKey && data && data.places.some((p) => p.key === 'travel')) {
+      const aspect = w / h, { vp, dist, pitch } = view(aspect), top = 0.86, bottom = w >= 700 ? -0.74 : -0.92, side = 0.93;
+      let lo = 9, hi = -9, wide = 0;
+      for (const p of [...FIT_MAIN, [0, TREE_TOP[data.stage] - 0.6, 0], ...FIT_TRAVEL]) {
+        const cz = vp[3] * p[0] + vp[7] * p[1] + vp[11] * p[2] + vp[15]; if (cz <= 0) continue;
+        const x = (vp[0] * p[0] + vp[4] * p[1] + vp[8] * p[2] + vp[12]) / cz, y = (vp[1] * p[0] + vp[5] * p[1] + vp[9] * p[2] + vp[13]) / cz;
+        lo = Math.min(lo, y); hi = Math.max(hi, y); wide = Math.max(wide, Math.abs(x));
+      }
+      const c = Math.cos(pitch) / (dist * Math.tan(0.275)), natLo = lo + fit.up * c, natHi = hi + fit.up * c; // the picture as it would be without the shift
+      k = Math.min(1.3, Math.max(1, fit.k * Math.max((natHi - natLo) / (top - bottom), wide / side)));
+      let s = 0; if (natLo < bottom) s = Math.min(bottom - natLo, top - natHi); else if (natHi > top) s = Math.max(top - natHi, bottom - natLo);
+      up = Math.max(-5, Math.min(5, -s / c));
+    }
+    const e = still ? 1 : 1 - Math.exp(-dt * 1.6);
+    fit.k += (k - fit.k) * e; fit.up += (up - fit.up) * e;
+  }
+  // Dreamy: the scene, its brightest parts blurred into a glow, and a soft sun, put together on the canvas
+  function post(f, w, h) {
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, f.ms); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, f.scene.fb);
+    gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.bindVertexArray(f.vao);
+    const pass = (prog, src, dst, setup) => { gl.bindFramebuffer(gl.FRAMEBUFFER, dst ? dst.fb : null); gl.viewport(0, 0, dst ? dst.w : w, dst ? dst.h : h); gl.useProgram(prog.p);
+      gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, src.tex); gl.uniform1i(prog.u.uTex, 2); if (setup) setup(prog); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+    pass(f.bright, f.scene, f.a);
+    for (const k of [1, 2]) { pass(f.blur, f.a, f.b, (p) => gl.uniform2f(p.u.uStep, k, 0)); pass(f.blur, f.b, f.a, (p) => gl.uniform2f(p.u.uStep, 0, k)); }
+    pass(f.comp, f.scene, null, (p) => { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, f.a.tex); gl.uniform1i(p.u.uBloom, 3); });
+    gl.activeTexture(gl.TEXTURE0); gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
+  }
   function paint(t, size = null) { // size: [wide, high] in pixels, for picture()
     const narrow = !size && el.clientWidth < 700, dpr = Math.min(narrow ? 1.75 : 2, devicePixelRatio || 1);
     const [w, h] = size || [Math.round(canvas.clientWidth * dpr), Math.round(canvas.clientHeight * dpr)];
     if (!w || !h) return;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-    const aspect = w / h, dist = cam.dist * Math.max(1, 0.9 / aspect) * (aspect > 1.25 ? 0.84 : 1), pitch = cam.pitch + (!viewKey && aspect < 0.8 ? 0.13 : 0);
-    const eye = [cam.target[0] + dist * Math.cos(pitch) * Math.sin(cam.yaw), cam.target[1] + dist * Math.sin(pitch), cam.target[2] + dist * Math.cos(pitch) * Math.cos(cam.yaw)];
-    const vp = mul(perspective(0.55, aspect, 1, 400), lookAt(eye, cam.target));
-    const draw = (prog, matrix) => {
+    const aspect = w / h, { vp, eye } = view(aspect), f = dreamy ? effects(w, h) : null;
+    // Dreamy follows the time of day (the page's hour, else the clock); Faceted keeps its one fixed sun
+    let L = { dir: SUN, vp: lightVP, tint: [1, 1, 1] }, S = null;
+    if (dreamy) {
+      const now = new Date(), hour = typeof data.hour === 'number' ? data.hour : now.getHours() + now.getMinutes() / 60;
+      S = skyAt(data.sky, hour);
+      const k = (i) => (S.ambHi[i] + S.sunCol[i]) / ([0.66, 0.70, 0.70][i] + [0.46, 0.41, 0.29][i]);
+      L = { dir: S.dir, vp: lightFrom(S.dir), tint: [k(0), k(1), k(2)] };
+      if (!sky) { sky = makeSky(); document.body.appendChild(sky.el); }
+      sky.el.hidden = false; sky.draw(S);
+    } else if (sky) sky.el.hidden = true;
+    const things = delivered(t);
+    const setup = (prog, matrix) => {
       gl.useProgram(prog.p);
-      gl.uniformMatrix4fv(prog.u.uVP, false, matrix); gl.uniformMatrix4fv(prog.u.uLight, false, lightVP); gl.uniform1f(prog.u.uTime, still ? 0 : t);
-      if (prog === main) { gl.uniform3fv(prog.u.uDir, SUN); gl.uniform1i(prog.u.uShadow, 0); gl.uniform1i(prog.u.uTaps, narrow ? 1 : 2); }
+      gl.uniformMatrix4fv(prog.u.uVP, false, matrix); gl.uniformMatrix4fv(prog.u.uLight, false, L.vp); gl.uniform1f(prog.u.uTime, still ? 0 : t);
+      if (prog.lit) { gl.uniform3fv(prog.u.uDir, L.dir); gl.uniform1i(prog.u.uShadow, 0); gl.uniform1i(prog.u.uTaps, narrow ? 1 : 2); }
+      if (prog.lit && S) { gl.uniform3fv(prog.u.uEye, eye); gl.uniform2f(prog.u.uRes, w, h); gl.uniform3fv(prog.u.uAmbLo, S.ambLo); gl.uniform3fv(prog.u.uAmbHi, S.ambHi); gl.uniform3fv(prog.u.uSunCol, S.sunCol);
+        gl.uniform3fv(prog.u.uCloudHi, S.cloudHi); gl.uniform3fv(prog.u.uCloudLo, S.cloudLo); gl.uniform3fv(prog.u.uFog, S.fog); gl.uniform1f(prog.u.uNight, S.night); }
+    };
+    const draw = (prog, matrix) => {
+      setup(prog, matrix);
       const one = (m, o = [0, 0, 0], yaw = 0) => { if (!m) return; gl.uniform3fv(prog.u.uOffset, o); gl.uniform1f(prog.u.uYaw, yaw); gl.bindVertexArray(m.vao); gl.drawArrays(gl.TRIANGLES, 0, m.n); };
-      one(world); one(tree); one(gift);
+      one(world); one(tree);
       for (const w of walkers) {
         const bob = w.moving > 0.08 ? Math.abs(Math.sin(t * (w.pet ? 11 : 7))) * (w.pet ? 0.05 : 0.07) : 0;
         one(w.gpu, [w.x, bob, w.z], w.face);
       }
-      if (snow && !still && prog === main) { const y0 = -((t * 0.55) % 14); one(snow, [Math.sin(t * 0.2) * 0.6, y0, 0]); one(snow, [Math.sin(t * 0.2) * 0.6, y0 + 14, 0]); }
+      if (snow && !still && prog.lit) { const y0 = -((t * 0.55) % 14); one(snow, [Math.sin(t * 0.2) * 0.6, y0, 0]); one(snow, [Math.sin(t * 0.2) * 0.6, y0 + 14, 0]); }
       if (petals && !still) for (let i = 0; i < 2; i++) one(petals, [Math.sin(t * 0.4 + i * 3) * 0.7, 4.6 - ((t * 0.5 + i * 2.4) % 4.4), Math.cos(t * 0.3 + i) * 0.5]);
       for (const c of clouds) one(c.gpu, [c.x + Math.sin(still ? 0 : t * 0.09 + c.ph) * 2.2, c.y + Math.sin(still ? 0 : t * 0.5 + c.ph) * 0.25, c.z]);
+      if (things.length && prog.model) { setup(prog.model, matrix); for (const [g, M] of things) { gl.uniformMatrix4fv(prog.model.u.uModel, false, M); gl.bindVertexArray(g.vao); gl.drawArrays(gl.TRIANGLES, 0, g.n); } }
     };
     gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
     gl.bindFramebuffer(gl.FRAMEBUFFER, shadowFb); gl.viewport(0, 0, SIZE, SIZE); gl.clear(gl.DEPTH_BUFFER_BIT);
     gl.bindTexture(gl.TEXTURE_2D, null); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 4);
-    draw(depth, lightVP);
+    draw(f ? f.depth : depth, L.vp); drawGlobe(gdepth, L.vp, t, L);
     gl.disable(gl.POLYGON_OFFSET_FILL);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f ? f.ms : null); gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, shadowTex);
-    draw(main, vp);
+    draw(f ? f.main : main, vp); drawGlobe(gmain, vp, t, L); lastVP = vp;
+    if (f) post(f, w, h);
     const cw = canvas.clientWidth, ch = canvas.clientHeight;
     for (const tag of tags) {
       const [x, y, z] = tag.key === 'tree' ? [0, TREE_TOP[data.stage], 0] : PLACES[tag.key].at;
       const cx = vp[0] * x + vp[4] * y + vp[8] * z + vp[12], cy = vp[1] * x + vp[5] * y + vp[9] * z + vp[13], cz = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
-      const hide = cz <= 0 || (viewKey && (viewKey !== tag.key || narrow));
+      const hide = cz <= 0 || (viewKey && (viewKey !== tag.key || narrow)) || (tag.key === 'box' && delivery); // the gift's label waits till it lands
       tag.el.style.display = hide ? 'none' : '';
       if (hide) continue;
       const sx = (cx / cz * 0.5 + 0.5) * cw, sy = (0.5 - cy / cz * 0.5) * ch, half = tag.el.offsetWidth / 2;
@@ -570,9 +1153,11 @@ function createHero() {
     if (el.clientWidth < 700 && t - last < 1 / 31) { requestAnimationFrame(step); return; } // 30 frames a second is plenty on a phone
     const dt = Math.min(0.25, t - last || 0.016); last = t; // (capped, so a stalled tab doesn't jump)
     walk(dt);
-    if (!still && !viewKey && !fingers.size && t > idleUntil) { const turn = dt * 0.045; cam.yaw += turn; if (goal) goal.yaw += turn; } // turns slowly by itself
+    if (!still && !viewKey && !fingers.size && t > idleUntil && !delivery) { const turn = dt * 0.045; cam.yaw += turn; if (goal) goal.yaw += turn; } // turns slowly by itself
     if (goal) { const k = still ? 1 : 1 - Math.exp(-dt * 3.4); cam.target = cam.target.map((v, i) => v + (goal.target[i] - v) * k); cam.dist += (goal.dist - cam.dist) * k; cam.pitch += (goal.pitch - cam.pitch) * k; cam.yaw += (goal.yaw - cam.yaw) * k; }
-    paint(t);
+    fitHome(dt);
+    paint(t); frames++;
+    if (t - fpsAt >= 1) { fps = Math.round(frames / (t - fpsAt)); frames = 0; fpsAt = t; }
     requestAnimationFrame(step);
   }
   function start() { if (!running && el.isConnected && onScreen && !dead) { running = true; requestAnimationFrame(step); } }
@@ -580,7 +1165,7 @@ function createHero() {
 
   // One still of the tree by itself on a clear background, as a PNG data URL. The garden is done with after this.
   function shot(px, view) {
-    world = gift = petals = snow = null; walkers = []; clouds.length = 0;
+    world = petals = snow = null; kit = {}; walkers = []; clouds.length = 0;
     Object.assign(cam, view);
     paint(0, [px, px]);
     const url = canvas.toDataURL('image/png'), lose = gl.getExtension('WEBGL_lose_context');
@@ -588,7 +1173,8 @@ function createHero() {
     return url;
   }
 
-  return { el, update, start, visit, paint, shot, get dead() { return dead; }, get walkers() { return walkers; } };
+  const stats = () => ({ fps, vertices: [world, tree, petals, globe, ...Object.values(kit), ...walkers.map((w) => w.gpu), ...clouds.map((c) => c.gpu)].reduce((n, m) => n + (m ? m.n : 0), 0) + (snow ? snow.n * 2 : 0) });
+  return { el, update, start, visit, paint, shot, stats, home, deliver, get dead() { return dead; }, get walkers() { return walkers; } };
 }
 // Put the garden in the page. The same canvas is moved into each new render, so the view stays where it was.
 function attach(slot, data) {
@@ -606,9 +1192,9 @@ const STILL_DIST = [9, 10.5, 12.2, 13.8, 15.4, 17.4, 19.4, 20.6];
 function picture({ stage, wilt, fruit }) {
   const h = supported() && createHero();
   if (!h) return '';
-  h.update({ stage, wilt, fruit, winter: false, pets: {}, people: { me: false, buddy: null }, yard: [], who: '', side: '', places: [], panels: {} });
+  h.update({ look: 'faceted', stage, wilt, fruit, winter: false, pets: {}, people: { me: false, buddy: null }, yard: [], who: '', side: '', places: [], panels: {} });
   const d = STILL_DIST[stage];
   return h.shot(900, { target: [0, 0.266 * d, 0], dist: d, yaw: 0.18, pitch: 0.16 });
 }
-window.Garden3D = { supported, attach, picture, visit: (key) => hero && hero.visit(key), walkers: () => (hero ? hero.walkers.map(({ x, z, moving, pet }) => ({ x, z, moving, pet: !!pet })) : []) };
+window.Garden3D = { supported, attach, picture, visit: (key, opts) => hero && hero.visit(key, opts), home: () => hero && hero.home(), deliver: () => hero && hero.deliver(), stats: () => (hero ? hero.stats() : null), walkers: () => (hero ? hero.walkers.map(({ x, z, moving, pet }) => ({ x, z, moving, pet: !!pet })) : []) };
 })();

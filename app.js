@@ -1730,6 +1730,7 @@ async function refreshBuddy() {
       if (err) throw err;
       buddyView = {
         id: pactId, name: pact.data.name, invited: invites.data.map((i) => i.email),
+        ...('trips' in pact.data ? { trips: Array.isArray(pact.data.trips) ? pact.data.trips : [], notion: pact.data.notion_url || '' } : {}), // after supabase/travel.sql
         members: members.data.map((m) => ({
           id: m.user_id, me: m.user_id === sbUser.id, joined: m.joined_at ? isoDate(new Date(m.joined_at)) : '', name: (m.profiles && m.profiles.name) || 'Buddy', email: m.profiles && m.profiles.email,
           share: (m.profiles && m.profiles.share_calendar) || 'off',
@@ -2497,28 +2498,93 @@ function inviteLine() {
   return '';
 }
 const has3d = () => !!(window.Garden3D && Garden3D.supported());
-// The island's look: snow from December to February (or always, or never), and a cat and/or a dog.
-let island = { season: 'auto', cat: false, dog: false };
+// The island's look: Faceted or Dreamy (with a Pastel or Sapphire sky that follows the clock), the season
+// (snow from December to February when it follows the date), the lawn flowers, and a cat and/or a dog.
+let island = { look: 'faceted', sky: 'pastel', season: 'auto', flowers: 'current', cat: false, dog: false };
 try { island = { ...island, ...JSON.parse(localStorage.getItem('island') || '{}') }; } catch {}
-const islandWinter = () => (island.season === 'winter' ? true : island.season === 'summer' ? false : [11, 0, 1].includes(new Date().getMonth()));
+if (!island.v) { if (island.season === 'summer') island.season = 'default'; island.v = 2; } // "No snow" from before the four seasons
+const islandSeason = () => (island.season !== 'auto' ? island.season : [11, 0, 1].includes(new Date().getMonth()) ? 'winter' : 'default');
+const islandWinter = () => islandSeason() === 'winter';
 function islandHtml() {
   const chip = (act, val, on, label) => `<button class="mini-btn ${on ? 'on' : ''}" data-act="${act}" data-v="${val}" aria-pressed="${on}">${label}</button>`;
+  const row = (k, label, opts) => `<div class="isl-row"><span>${label}</span><div>${opts.map(([v, l]) => chip(`isl-${k}`, v, island[k] === v, l)).join('')}</div></div>`;
   return `<section class="gd-card island" data-section="Island">
     <div class="card-head"><h2>Island</h2></div>
-    <div class="isl-row"><span>Season</span><div>${chip('isl-season', 'auto', island.season === 'auto', 'Follow the date')}${chip('isl-season', 'winter', island.season === 'winter', 'Winter')}${chip('isl-season', 'summer', island.season === 'summer', 'No snow')}</div></div>
+    ${row('look', 'Look', [['faceted', 'Faceted'], ['dreamy', 'Dreamy']])}
+    ${island.look === 'dreamy' ? row('sky', 'Sky', [['pastel', 'Pastel'], ['sapphire', 'Sapphire']]) : ''}
+    ${row('season', 'Season', [['auto', 'Follow the date'], ['default', 'Default'], ['spring', 'Spring'], ['summer', 'Summer'], ['autumn', 'Autumn'], ['winter', 'Winter']])}
+    ${row('flowers', 'Lawn flowers', [['current', 'Mixed'], ['hydrangea', 'Hydrangea'], ['daisy', 'Daisy']])}
     <div class="isl-row"><span>Pets</span><div>${chip('isl-pet', 'cat', island.cat, 'Cat')}${chip('isl-pet', 'dog', island.dog, 'Dog')}</div></div>
-    <p class="help">Only on this device.</p>
+    <p class="help">Only on this device.${island.look === 'dreamy' ? ' The Dreamy sky follows the time of day.' : ''}</p>
   </section>`;
 }
 function setIsland(k, v) {
-  if (k === 'season') island.season = v; else island[v] = !island[v];
+  if (k === 'pet') island[v] = !island[v]; else island[k] = v;
   try { localStorage.setItem('island', JSON.stringify(island)); } catch {}
   render();
+}
+// The travel island's list and the couple's Notion travel page: saved on the tree for both of you once
+// supabase/travel.sql has been run; until then, on this device only.
+const travelLocal = (k, fallback) => { try { const v = JSON.parse(localStorage.getItem(`travel-${k}`)); return v == null ? fallback : v; } catch { return fallback; } };
+function travelOf(p) {
+  const shared = !!(p && Array.isArray(p.trips));
+  return { shared, trips: shared ? p.trips : travelLocal('trips', []), notion: shared ? (p.notion || '') : travelLocal('notion', '') };
+}
+async function saveTravel(patch) {
+  const p = buddyView && sbUser ? buddyView : null, { shared } = travelOf(p);
+  if (!shared) { for (const [k, v] of Object.entries(patch)) try { localStorage.setItem(`travel-${k}`, JSON.stringify(v)); } catch {} return; }
+  if ('trips' in patch) p.trips = patch.trips; if ('notion' in patch) p.notion = patch.notion;
+  const row = {}; if ('trips' in patch) row.trips = patch.trips; if ('notion' in patch) row.notion_url = patch.notion || null;
+  const { error } = await sb.from('pacts').update(row).eq('id', p.id);
+  if (error) toast('Couldn’t save the travel list. Check your connection.');
+}
+// The Notion travel page, read live through /api/travel (only for the tree's own members) and kept per tree on
+// this device, so the map and the island's label fill at once next time. Needs the tree to keep the link.
+const TRAVEL_TEMPLATE = 'https://app.notion.com/p/The-World-is-Our-Oyster-4369fd579b8980519393c90ff233f8a1';
+const notionRowsOf = (p) => (p ? travelLocal(`notion-rows:${p.id}`, null) : null);
+async function loadTravelNotion(p) {
+  const { data } = await sb.auth.getSession(), token = data.session && data.session.access_token;
+  if (!token) throw new Error('Sign in again to sync from Notion.');
+  let res;
+  try { res = await fetch(`/api/travel?pact=${encodeURIComponent(p.id)}`, { headers: { authorization: `Bearer ${token}` } }); }
+  catch { throw new Error('Couldn’t reach Notion. Check your connection.'); }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || 'Couldn’t reach Notion.');
+  try { localStorage.setItem(`travel-notion-rows:${p.id}`, JSON.stringify(body)); } catch {}
+  return body;
+}
+function notionTripsOf(p) { return window.WorldMap && WorldMap.fromNotion ? WorldMap.fromNotion(notionRowsOf(p)).trips : []; }
+let worldMap = null;
+function openWorldMap() {
+  if (worldMap || !window.WorldMap) return;
+  const p = buddyView && sbUser ? buddyView : null, t = travelOf(p);
+  const refresh = () => { if (route.tab === 'buddy' && window.Garden3D) try { Garden3D.attach($app.querySelector('[data-garden-hero]'), gardenData()); } catch {} };
+  document.body.classList.add('locked');
+  worldMap = WorldMap.open($sheet, {
+    trips: t.trips, notion: t.notion, template: TRAVEL_TEMPLATE,
+    ...(t.shared ? { notionRows: notionRowsOf(p), loadNotion: () => loadTravelNotion(p), onSynced: refresh } : {}),
+    onChange: (next) => { saveTravel({ trips: next }); if (route.tab === 'buddy' && window.Garden3D) try { Garden3D.attach($app.querySelector('[data-garden-hero]'), gardenData()); } catch {} },
+    onNotion: async (url) => { if (t.shared && p) try { localStorage.removeItem(`travel-notion-rows:${p.id}`); } catch {} await saveTravel({ notion: url }); },
+    onClose: () => { worldMap = null; document.body.classList.remove('locked'); },
+  });
+}
+document.addEventListener('g3-open', (e) => { if (e.detail && e.detail.key === 'travel') openWorldMap(); });
+// The gift: when your tree is fully grown a little plane brings it, once per tree on this device.
+function maybeDeliverGift() {
+  const p = buddyView && sbUser ? buddyView : null; if (!p || !window.Garden3D) return;
+  const { cur } = treeHistory(p); if (cur.state !== 'fruit') return;
+  const k = `gift-seen:${p.id}:${cur.seed}`;
+  try { if (localStorage.getItem(k)) return; localStorage.setItem(k, '1'); } catch { return; }
+  setTimeout(() => Garden3D.deliver(), 900); // once the island is on screen
 }
 // What the 3D garden shows: the tree's state, who's done, the grown trees and the words on its labels and cards.
 function gardenData() {
   const p = buddyView && sbUser ? buddyView : null;
-  if (!p) return { winter: islandWinter(), pets: island, stage: 4, wilt: false, fruit: '#d9483b', people: { me: false, buddy: null }, yard: [], who: '<b>Our Tree</b><small>Plant a seed together</small>', side: '', places: [], panels: {} };
+  const look = { look: island.look, sky: island.sky, season: islandSeason(), flowers: island.flowers };
+  const t = travelOf(p), fromN = t.shared ? notionTripsOf(p) : [], seen = new Set(fromN.map((x) => `${x.country}|${(x.place || '').toLowerCase()}`));
+  const left = [...fromN, ...t.trips.filter((x) => !seen.has(`${x.country}|${(x.place || '').toLowerCase()}`))].filter((x) => !x.been).length;
+  const travel = { key: 'travel', title: 'Travel island', sub: left ? `${left} place${left === 1 ? '' : 's'} to go` : 'Our world map', nav: 'Travel' };
+  if (!p) return { ...look, winter: islandWinter(), pets: island, stage: 4, wilt: false, fruit: '#d9483b', people: { me: false, buddy: null }, yard: [], who: '<b>Our Tree</b><small>Plant a seed together</small>', side: '', places: [travel], panels: { travel: '<h2>Travel island</h2><p>Your world map of places to go together.</p>' } };
   const today = todayISO(), h = treeHistory(p), { cur, yard } = h, streak = pactStreak(p);
   const me = p.members.find((m) => m.me) || { days: {} }, buddy = p.members.find((m) => !m.me);
   const others = p.members.filter((m) => !m.me), name = buddy ? buddy.name : '';
@@ -2543,20 +2609,22 @@ function gardenData() {
     { key: 'tree', title: 'Our tree', sub: `Day ${cur.good} of ${TREE_DAYS}`, nav: 'Tree' },
     { key: 'tasks', title: 'Cottage', sub: 'Today’s tasks', nav: 'Tasks' },
     { key: 'yard', title: 'Orchard yard', sub: yard.length ? `${yard.length} tree${yard.length === 1 ? '' : 's'}` : 'Grown trees', nav: 'Yard' },
-    { key: 'box', title: grown ? fruit : 'Mystery box', sub: grown ? 'Revealed!' : 'What fruit?', nav: 'Box' },
+    ...(grown ? [{ key: 'box', title: 'A gift', sub: `From our tree: ${fruit}`, nav: 'Gift' }] : []), // a plane brings it when the tree is fully grown
     { key: 'mail', title: 'Mailbox', sub: buddy ? `Nudge ${name}` : 'Invite a buddy', nav: 'Mail' },
+    travel,
   ];
   const panels = {
     tree: `<h2>${cur.state === 'wilted' ? 'Wilting' : TREE_STAGES[cur.good]}</h2><p>${gardenSay(h)}</p><div class="g3-row"><span>Good days</span><span class="g3-state">${cur.good} of ${TREE_DAYS}</span></div>${others.map((m) => `<div class="g3-row"><span>${escapeHtml(m.name)}</span>${dot(!!m.days[today])}</div>`).join('')}`,
     tasks: `<h2>Today’s tasks</h2><p>The tree grows when you${buddy ? ' both finish yours' : ' finish them all'}.</p>${rows}`,
     yard: `<h2>Orchard yard</h2><p>${yard.length ? 'Every tree you grow together is planted here.' : 'Your first grown tree will be planted here.'}</p>${trees}`,
-    box: grown ? `<h2>It’s a ${cur.fruit.name}!</h2><p>The box opened because your tree is fully grown.</p>` : `<h2>Mystery box</h2><p>It opens on day ${TREE_DAYS} and shows which fruit your tree makes.</p><div class="g3-row"><span>Good days to go</span><span class="g3-state">${TREE_DAYS - cur.good}</span></div>`,
+    box: `<h2>A gift from our tree</h2><p>It’s a <b>${cur.fruit.name}</b>! A little plane brought it when your tree was fully grown.</p>`,
+    travel: '<h2>Travel island</h2><p>Your world map of places to go together.</p>',
     mail: !buddy ? '<h2>Mailbox</h2><p>Invite your buddy by Gmail under “Invite &amp; settings” below.</p>'
       : buddy.days[today] ? `<h2>Mailbox</h2><p>${escapeHtml(name)} has finished today. Nothing to nudge.</p>`
         : `<h2>Mailbox</h2><p>${escapeHtml(name)} hasn’t finished today yet.</p><button class="g3-go" data-act="buddy-nudge">Nudge ${escapeHtml(name)} 👀</button>`,
   };
   return {
-    winter: islandWinter(), pets: { cat: island.cat, dog: island.dog },
+    ...look, winter: islandWinter(), pets: { cat: island.cat, dog: island.dog },
     stage: cur.good, wilt: cur.state === 'wilted', fruit: cur.fruit.color,
     people: { me: !!me.days[today], buddy: buddy ? !!buddy.days[today] : null },
     yard: yard.map((t) => ({ state: t.state, good: t.good, fruit: t.fruit.color, seed: t.seed })),
@@ -2568,7 +2636,7 @@ function gardenData() {
 const gardenScene = (kind, labels, hint) => `<section class="gd-scene ${kind}"><canvas data-garden="${kind}" role="img" aria-label="${kind === 'yard' ? 'Your yard of grown trees' : 'Your tree on a floating island'}"></canvas>${labels}<span class="gd-hint">${hint || 'Drag to spin'}</span></section>`;
 function gardenSay(h) {
   const { cur, yard, goodToday } = h;
-  if (cur.state === 'fruit') return `<b>Fully grown!</b> The mystery box held a <b>${cur.fruit.name}</b>. The tree is in your yard, and a new seed is planted tomorrow.`;
+  if (cur.state === 'fruit') return `<b>Fully grown!</b> A little plane brought your gift: a <b>${cur.fruit.name}</b>. The tree is in your yard, and a new seed is planted tomorrow.`;
   if (cur.state === 'wilted') return `<b>Your tree is wilting.</b> ${cur.missed} day${cur.missed === 1 ? '' : 's'} missed. Finish today together to revive it; after ${TREE_MISS - cur.missed} more missed day${TREE_MISS - cur.missed === 1 ? '' : 's'} it stops growing.`;
   if (cur.state === 'seed') {
     const last = yard[yard.length - 1];
@@ -2701,7 +2769,8 @@ function layoutGarden() {
   if (slot) {
     let ok = false;
     try { ok = Garden3D.attach(slot, gardenData()); } catch (e) { console.error(e); }
-    if (!ok) { window.Garden3D = null; render(); } // couldn't start: use the simpler picture
+    if (!ok) { window.Garden3D = null; render(); return; } // couldn't start: use the simpler picture
+    maybeDeliverGift();
     return;
   }
   if (!window.Garden) return;
@@ -7324,6 +7393,9 @@ document.addEventListener('click', (e) => {
     case 'five-go': if (fiveSel) { fiveSel = null; render(); } goToFive(); break;
     case 'five-open': openFive(btn.dataset.day); break;
     case 'isl-season': setIsland('season', btn.dataset.v); break;
+    case 'isl-look': setIsland('look', btn.dataset.v); break;
+    case 'isl-sky': setIsland('sky', btn.dataset.v); break;
+    case 'isl-flowers': setIsland('flowers', btn.dataset.v); break;
     case 'isl-pet': setIsland('pet', btn.dataset.v); break;
     case 'fd-tip-ok': try { localStorage.setItem('fdTipSeen', '1'); } catch {} render(); break;
     case 'pet-open': openPetSheet(); break;
@@ -7683,7 +7755,7 @@ document.addEventListener('drop', (e) => {
 document.addEventListener('keydown', (e) => {
   // Enter in the logo website box finds the logo instead of saving the project
   if (e.key === 'Enter' && e.target.id === 'logoSite') { e.preventDefault(); e.target.form.querySelector('[data-act="logo-find"]').click(); return; }
-  if (e.key === 'Escape' && !$sheet.hidden) closeSheet();
+  if (e.key === 'Escape' && !$sheet.hidden && !worldMap) closeSheet();
 });
 
 // Coming back to the app (e.g. next morning): refresh "today", and follow the week
