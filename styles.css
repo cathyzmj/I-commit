@@ -1737,7 +1737,7 @@ a.icon-btn { text-decoration: none; }
 .wkintro { margin: 6px 4px 10px; font-size: 14px; color: var(--muted); }
 .wksetup { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; align-items: start; margin-bottom: 14px; }
 .wksetup > .card { margin: 0; }
-.wknav { display: flex; gap: 5px; margin-left: auto; }
+.wkpick { width: auto; margin-left: auto; }
 .wkpart { border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px; margin-bottom: 10px; background: rgba(255, 255, 255, 0.4); }
 .wkpart.placing { border-color: var(--accent); }
 .wkpart.drop-on, .wktray.drop-on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
@@ -1769,7 +1769,10 @@ a.icon-btn { text-decoration: none; }
 .wkprev th:first-child { min-width: 64px; }
 .wkprev thead th { border-top: 0; color: var(--muted); font-weight: 600; }
 .wkprev th small { display: block; font-weight: 500; font-size: 11px; color: var(--muted); }
-.wkprev td span { display: block; }
+.wkprev td span, .wkprev td button { display: block; }
+.wkprev td button { border: 0; background: none; padding: 1px 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.wkprev td button:hover { text-decoration: underline; }
+.wkprev .unsure button { color: var(--warn); }
 .wkprev td em { color: var(--muted); }
 .wkprev .eg { background: rgba(255, 215, 0, 0.12); }
 .wkfoot { margin: 14px 4px 90px; }

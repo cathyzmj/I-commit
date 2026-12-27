@@ -5381,7 +5381,8 @@ function courseHtml() {
   if (!c) return header + `<section class="card"><p class="muted pad">${escapeHtml(acad.errors.get(meta.id) || (acad.tracked.has(meta.id) ? 'Loading…' : 'This course isn’t tracked. Choose it on the Academics page.'))}</p></section>`;
   const done = c.items.filter(acadDone).length;
   const g = acadGroups(c), cid = meta.id;
-  const how = c.byItem ? 'Moodle groups this course by type (Lectures, Problem sets…), so each item goes in the week its title names, e.g. “Problem set 3” in week 3. If that’s wrong, set up your week: say how many there are a week, and they’re counted through in order. Items without a week are under Course info.'
+  const how = StudyPlan.hasExample(c.plan) ? `Every week follows the example you set up (week ${c.plan.week}). Items like nothing in it are under Other.`
+    : c.byItem ? 'Moodle groups this course by type (Lectures, Problem sets…), so each item goes in the week its title names, e.g. “Problem set 3” in week 3. If that’s wrong, set up your week: say how many there are a week, and they’re counted through in order. Items without a week are under Course info.'
     : c.guessed ? `This course’s Moodle page doesn’t number its weeks, so they follow the order of its sections (the first section is week ${1 + c.offset}). Wrong? Change where the course starts in Settings.` : '';
   // left: the week overview; middle: what to do now; right: reference, every part folded until opened
   const side = `<aside class="card acside" data-section="Overview">
@@ -5403,7 +5404,7 @@ function courseHtml() {
   </aside>`;
   const weekCard = (title, list, hint) => `<section class="card" data-section="${title}"><div class="card-head"><h2>${title}</h2>${hint ? `<span class="hint">${hint}</span>` : ''}</div>${list.map((w) => acadWeekHtml(c, w)).join('')}</section>`;
   const main = `<div class="acmain">
-    ${!c.plan.saved && c.items.length ? `<section class="card asetup"><div><b>Make this course’s week yours</b><p class="small muted">Arrange one week as an example, and the other weeks are sorted the same way.</p></div><a class="btn primary" href="#/academics/${cid}/week">Set up your week</a></section>` : ''}
+    ${!StudyPlan.hasExample(c.plan) && c.items.length ? `<section class="card asetup"><div><b>Make this course’s week yours</b><p class="small muted">Put one week’s items where they belong, and the other weeks follow the pattern.</p></div><a class="btn primary" href="#/academics/${cid}/week">Set up your week</a></section>` : ''}
     ${g.now.length ? weekCard('This week', g.now, `Week ${c.cur} · ${acadWeekDates(c.cur)}`) : ''}
     ${g.catchUp.length ? weekCard('Catch up', g.catchUp, `${c.catchUp.length} item${c.catchUp.length === 1 ? '' : 's'}, oldest first`) : ''}
     ${!g.now.length && !g.catchUp.length ? `<section class="card empty"><p><b>${c.plan.skip.includes(c.cur) ? 'No classes this week' : c.weeks.length ? 'Nothing to do right now' : 'No weeks found'}</b></p><p class="small muted">${c.weeks.length ? 'You’re up to date. Coming up has the next weeks.' : 'This course doesn’t label anything by week, so everything is under Course info.'}</p></section>` : ''}
@@ -5430,7 +5431,7 @@ const acadFold = (cid, key, title, hint, body) => `<details class="card afold" d
   <summary><h2>${title}</h2>${hint ? `<span class="hint">${escapeHtml(hint)}</span>` : ''}</summary><div class="afold-b">${body}</div></details>`;
 
 
-// ---- "Set up your week": one example week, arranged by hand, that the rest of the term follows.
+// ---- "Set up your week": one example week, filled by you one item at a time; the other weeks follow its pattern.
 // Edits stay in acadDraft (even if you leave the page) until you press Save.
 let acadDraft = null; // { cid, plan, lanes, pick, q, open }
 function acadDraftOf(cid, sections) {
@@ -5440,26 +5441,29 @@ function acadDraftOf(cid, sections) {
     const wks = StudyPlan.arrange(sections, { plan, lanes, offset: acad.offsets.get(cid) || 0 }).items.map((i) => i.week).filter((w) => w != null);
     plan.week = wks.length ? Math.min(...wks) : 1;
   }
-  return (acadDraft = { cid, plan, lanes, pick: null, q: '', open: new Map() });
+  // a first example starts empty, without the moves made under automatic sorting
+  return (acadDraft = { cid, plan, lanes: StudyPlan.hasExample(plan) ? lanes : {}, pick: null, q: '', open: new Map() });
 }
+const wkArrange = (d, sections) => StudyPlan.arrange(sections, { plan: d.plan, lanes: d.lanes, offset: acad.offsets.get(d.cid) || 0 });
 const WEEK_PRESETS = [['lecture', 'practice'], ['reading', 'lecture', 'practice']];
 const presetName = (ids) => ids.map((k) => StudyPlan.PRESET[k]).join(' + ');
 // An item you can drag (or tap to pick up, then tap a part).
-function wkChip(i, note = '') {
+function wkChip(i, note = '') { // note: why it's there, if you didn't put it there
   const on = acadDraft.pick === i.id;
   return `<div class="wkchip ${on ? 'picked' : ''}" data-wdrag="acad:${i.id}" data-act="wk-pick" data-id="${i.id}" role="button" tabindex="0" aria-pressed="${on}">
     <i class="wkgrip" aria-hidden="true">⠿</i><span class="wname">${escapeHtml(i.name)}</span>${note ? `<small>${escapeHtml(note)}</small>` : ''}</div>`;
 }
-function wkTrayHtml(d, items, sections) {
-  const { plan } = d, nameOf = new Map(plan.parts.map((p) => [p.id, p.name])), q = d.q.trim().toLowerCase();
-  const out = items.filter((i) => !(i.week === plan.week && nameOf.has(i.lane)) && (!q || `${i.name} ${i.section}`.toLowerCase().includes(q)));
-  const few = items.length <= 30;
-  return sections.map((s) => {
+const wkOnBoard = (d, i) => i.week === d.plan.week && i.lane !== StudyPlan.OTHER;
+function wkTrayHtml(d, sorted, sections) {
+  const { items, secWeeks, byItem } = sorted, q = d.q.trim().toLowerCase();
+  const out = items.filter((i) => !wkOnBoard(d, i) && (!q || `${i.name} ${i.section}`.toLowerCase().includes(q)));
+  const here = (s) => secWeeks.get(s.id) === d.plan.week; // the example week's own section comes first, open
+  return [...sections].sort((a, b) => here(b) - here(a)).map((s) => {
     const its = out.filter((i) => i.sid === s.id);
     if (!its.length) return '';
-    const open = q ? true : d.open.has(s.id) ? d.open.get(s.id) : few || its.some((i) => i.week === plan.week || i.week === plan.week + 1);
+    const open = q ? true : d.open.has(s.id) ? d.open.get(s.id) : here(s) || (byItem && !!StudyPlan.laneFromText(s.name));
     return `<details class="wksec" data-wksec="${s.id}" ${open ? 'open' : ''}><summary><b>${escapeHtml(s.name)}</b><small>${its.length}</small></summary>
-      ${its.map((i) => wkChip(i, [i.week != null ? `Week ${i.week}` : 'No week', nameOf.get(i.lane) || 'Other'].join(' · '))).join('')}</details>`;
+      ${its.map((i) => wkChip(i)).join('')}</details>`;
   }).join('') || `<p class="arow-none">${q ? 'Nothing matches that.' : 'Everything is in your week.'}</p>`;
 }
 function weekSetupHtml() {
@@ -5469,61 +5473,82 @@ function weekSetupHtml() {
   if (!sbUser) return acadSignIn(head());
   if (!meta || !data) { if (acad.conn === null) acadLoad(); return head() + `<section class="card"><p class="muted pad">${escapeHtml(acad.errors.get(cid) || (acad.loading || acad.conn === null ? 'Loading…' : 'This course isn’t loaded. Choose it on the Academics page.'))}</p></section>`; }
   const d = acadDraftOf(cid, data.sections), { plan } = d;
-  const items = StudyPlan.arrange(data.sections, { plan, lanes: d.lanes, offset: acad.offsets.get(cid) || 0 }).items;
+  const sorted = wkArrange(d, data.sections), { items } = sorted, started = StudyPlan.hasExample(plan);
   const inWeek = (wk, id) => items.filter((i) => i.week === wk && i.lane === id);
   const parts = plan.parts.map((p, n) => {
-    const its = inWeek(plan.week, p.id), name = escapeHtml(p.name);
+    const its = started ? inWeek(plan.week, p.id) : [], name = escapeHtml(p.name), each = p.per || sorted.series[p.id] || 0;
     return `<div class="wkpart ${d.pick != null ? 'placing' : ''}" data-apart="${p.id}">
       <div class="wkpart-h"><input data-wk-name="${p.id}" value="${name}" maxlength="40" aria-label="Name of part ${n + 1}">
-        <select data-wk-per="${p.id}" aria-label="How many ${name} a week"><option value="0">As in Moodle</option>${Array.from({ length: StudyPlan.MAX_PER }, (_, k) => `<option value="${k + 1}" ${p.per === k + 1 ? 'selected' : ''}>${k + 1} a week</option>`).join('')}</select>
+        ${each ? `<select data-wk-per="${p.id}" aria-label="How many ${name} a week">${Array.from({ length: StudyPlan.MAX_PER }, (_, k) => `<option value="${k + 1}" ${each === k + 1 ? 'selected' : ''}>${k + 1} a week</option>`).join('')}</select>` : ''}
         <span class="wkpart-b"><button class="mini-btn ghost" data-act="wk-up" data-part="${p.id}" ${n ? '' : 'disabled'} aria-label="Move ${name} up">↑</button><button class="mini-btn ghost" data-act="wk-down" data-part="${p.id}" ${n < plan.parts.length - 1 ? '' : 'disabled'} aria-label="Move ${name} down">↓</button><button class="mini-btn ghost" data-act="wk-remove" data-part="${p.id}" ${plan.parts.length > 1 ? '' : 'disabled'} aria-label="Remove ${name}">×</button></span></div>
-      <div class="wkdrop">${its.map((i) => wkChip(i)).join('') || '<p class="arow-none">Drag items here</p>'}</div>
+      <div class="wkdrop">${its.map((i) => wkChip(i, i.placed ? '' : 'added to match')).join('') || `<p class="arow-none">Drag this week’s ${name.toLowerCase()} here</p>`}</div>
       ${d.pick != null ? `<button class="mini-btn primary-mini" data-act="wk-place" data-part="${p.id}">Place in ${name}</button>` : ''}
       <label class="wkcounts"><input type="checkbox" data-wk-counts="${p.id}" ${p.counts ? 'checked' : ''}> Counts towards being behind</label></div>`;
   }).join('');
-  const taught = items.filter((i) => i.week != null).map((i) => i.week), last = Math.max(0, ...taught);
-  const weeks = [...new Set([...taught, ...plan.skip.filter((w) => w < last)])].sort((a, b) => a - b), loose = items.filter((i) => i.week == null).length;
-  const preview = weeks.length ? `<div class="wkprev-x"><table class="wkprev"><thead><tr><th scope="col">Week</th>${plan.parts.map((p) => `<th scope="col">${escapeHtml(p.name)}</th>`).join('')}</tr></thead>
-    <tbody>${weeks.map((wk) => `<tr class="${wk === plan.week ? 'eg' : ''}"><th scope="row">${wk}${wk === plan.week ? '<small>example</small>' : ''}${plan.skip.includes(wk) ? '<small>no classes</small>' : ''}</th>${plan.parts.map((p) => `<td>${inWeek(wk, p.id).map((i) => `<span>${escapeHtml(clip(i.name, 60))}</span>`).join('') || '<em>–</em>'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<p class="muted small">No weeks yet. Drag a few items into your example week.</p>';
+  const taught = items.filter((i) => i.week != null && (i.lane !== StudyPlan.OTHER || i.unsure)).map((i) => i.week), last = Math.max(0, ...taught);
+  const weeks = [...new Set([...taught, ...plan.skip.filter((w) => w < last)])].sort((a, b) => a - b), unsure = items.filter((i) => i.unsure && i.week != null);
+  const cell = (list) => list.map((i) => (i.placed ? `<span>${escapeHtml(clip(i.name, 60))}</span>` : `<button data-act="wk-fix" data-id="${i.id}">${escapeHtml(clip(i.name, 60))}</button>`)).join('') || '<em>–</em>';
+  const preview = `<div class="wkprev-x"><table class="wkprev"><thead><tr><th scope="col">Week</th>${plan.parts.map((p) => `<th scope="col">${escapeHtml(p.name)}</th>`).join('')}${unsure.length ? '<th scope="col">Not sure</th>' : ''}</tr></thead>
+    <tbody>${weeks.map((wk) => `<tr class="${wk === plan.week ? 'eg' : ''}"><th scope="row">${wk}${wk === plan.week ? '<small>example</small>' : ''}${plan.skip.includes(wk) ? '<small>no classes</small>' : ''}</th>${plan.parts.map((p) => `<td>${cell(inWeek(wk, p.id))}</td>`).join('')}${unsure.length ? `<td class="unsure">${cell(unsure.filter((i) => i.week === wk))}</td>` : ''}</tr>`).join('')}</tbody></table></div>`;
   return head('<button class="txt-btn" data-act="wk-save">Save</button>') + `
-    <p class="wkintro">Arrange one week the way you study it. The rest of the term is sorted to match.</p>
+    <p class="wkintro">Put one week’s items into your parts, one at a time. Only what you drag moves. The other weeks then follow the pattern, and anything you leave out is left out there too.</p>
     <div class="wksetup">
       <section class="card wkweek" data-section="Example week">
-        <div class="card-head"><h2>Example: week ${plan.week}</h2><span class="hint">${acadWeekDates(plan.week)}</span>
-          <span class="wknav"><button class="mini-btn" data-act="wk-week" data-d="-1" ${plan.week > 1 ? '' : 'disabled'} aria-label="Earlier week">‹</button><button class="mini-btn" data-act="wk-week" data-d="1" ${plan.week < 52 ? '' : 'disabled'} aria-label="Later week">›</button></span></div>
+        <div class="card-head"><h2>Example week</h2>
+          <select class="wkpick" data-wk-week aria-label="Which week is this?">${Array.from({ length: 30 }, (_, k) => `<option value="${k + 1}" ${plan.week === k + 1 ? 'selected' : ''}>Week ${k + 1}, ${acadWeekDates(k + 1)}</option>`).join('')}</select></div>
         ${parts}
         <div class="btn-row">${plan.parts.length < StudyPlan.MAX_PARTS ? '<button class="btn" data-act="wk-add">＋ Add a part</button>' : ''}
           ${WEEK_PRESETS.filter((ids) => plan.parts.every((p) => StudyPlan.PRESET[p.id] === p.name) && ids.join() !== plan.parts.map((p) => p.id).join()).map((ids) => `<button class="btn" data-act="wk-preset" data-ids="${ids.join()}">Use ${presetName(ids)}</button>`).join('')}</div>
       </section>
       <section class="card wktray" data-apart="${StudyPlan.OTHER}" data-section="From Moodle">
         <div class="card-head"><h2>From Moodle</h2></div>
-        ${d.pick != null && items.some((i) => i.id === d.pick && i.week === plan.week && i.lane !== StudyPlan.OTHER) ? `<button class="mini-btn primary-mini" data-act="wk-place" data-part="${StudyPlan.OTHER}">Take it out of the week</button>` : '<p class="help">Drag an item into a part, or tap it and then choose the part. Drag it back here to take it out.</p>'}
+        ${d.pick != null && started && items.some((i) => i.id === d.pick && wkOnBoard(d, i)) ? `<button class="mini-btn primary-mini" data-act="wk-place" data-part="${StudyPlan.OTHER}">Take it out of the week</button>` : '<p class="help">Drag an item into a part, or tap it and then choose the part. Drag it back here to take it out.</p>'}
         <input type="search" data-wk-q value="${escapeHtml(d.q)}" placeholder="Find an item" aria-label="Find an item">
-        <div class="wktray-l">${wkTrayHtml(d, items, data.sections)}</div>
+        <div class="wktray-l">${wkTrayHtml(d, started ? sorted : { ...sorted, items: items.map((i) => ({ ...i, lane: StudyPlan.OTHER })) }, data.sections)}</div>
       </section>
     </div>
-    <section class="card" data-section="The rest of the term"><div class="card-head"><h2>The rest of the term</h2><span class="hint">sorted from your example</span></div>
+    <section class="card" data-section="The rest of the term"><div class="card-head"><h2>The rest of the term</h2><span class="hint">follows your example</span></div>
       <label class="wkskip">No classes in week <input data-wk-skip inputmode="text" value="${plan.skip.join(', ')}" placeholder="e.g. 6" aria-describedby="wkskipHelp"></label>
-      <p class="help" id="wkskipHelp">For a reading week. Counting jumps over it, so what would land there moves to the next week. For more than one, use commas: 6, 11.</p>
-      ${preview}${loose ? `<p class="help">${loose} item${loose === 1 ? ' has' : 's have'} no week, so ${loose === 1 ? 'it stays' : 'they stay'} under Course info or Tests.</p>` : ''}</section>
+      <p class="help" id="wkskipHelp">For a reading week. Counting jumps over it. For more than one, use commas: 6, 11.</p>
+      ${started ? `<p class="help">Tap an item to move just that one.${unsure.length ? ' “Not sure” items are like nothing in your example.' : ''}</p>${preview}` : '<p class="muted small">Place something in your example week first. The other weeks show up here.</p>'}</section>
     <div class="btn-row wkfoot"><button class="btn primary" data-act="wk-save">Save</button><button class="btn" data-act="wk-cancel">Cancel</button>${acadPlanOf(cid).saved ? '<button class="btn" data-act="wk-reset">Back to automatic</button>' : ''}</div>`;
 }
 const wkSections = () => { const x = acadDraft && acad.contents.get(acadDraft.cid); return x ? x.sections : []; };
-const wkOffset = () => acad.offsets.get(acadDraft.cid) || 0;
 function wkRender() { // the Moodle list keeps its place
   const top = ($app.querySelector('.wktray-l') || {}).scrollTop || 0;
   render();
   const list = $app.querySelector('.wktray-l'); if (list) list.scrollTop = top;
 }
 function wkChange(next) { Object.assign(acadDraft, next, { pick: null }); wkRender(); }
-const wkPlace = (itemId, partId) => { if (acadDraft) wkChange(StudyPlan.place(wkSections(), acadDraft, wkOffset(), itemId, partId)); };
+function wkPlace(itemId, partId) {
+  const d = acadDraft;
+  if (!d) return;
+  // taking out one that the pattern added is a correction; taking out your own just undoes placing it
+  wkChange(partId === StudyPlan.OTHER && !d.plan.ex[itemId] ? (wkArrange(d, wkSections()).items.some((i) => i.id === itemId && wkOnBoard(d, i)) && StudyPlan.hasExample(d.plan) ? StudyPlan.correct(d, itemId, StudyPlan.OTHER, 0) : {}) : StudyPlan.place(d, itemId, partId));
+}
+// Moving one item of another week, from the table.
+function openWkFix(itemId) {
+  const d = acadDraft, i = wkArrange(d, wkSections()).items.find((x) => x.id === itemId), lane = d.lanes[itemId] || '', week = d.plan.weeks[itemId] || 0;
+  if (!i) return;
+  const opt = (v, now, t) => `<option value="${v}" ${v === now ? 'selected' : ''}>${escapeHtml(t)}</option>`;
+  openSheet(`<div class="sheet-head"><h3>${escapeHtml(clip(i.name, 60))}</h3></div>
+    <form class="form flat" data-form="wk-fix" data-id="${itemId}">
+      <label class="f">Part<select name="part">${opt('', lane, 'Follow the pattern')}${d.plan.parts.map((p) => opt(p.id, lane, p.name)).join('')}${opt(StudyPlan.OTHER, lane, 'Leave it out')}</select></label>
+      <label class="f">Week<select name="week">${opt(0, week, 'Follow the pattern')}${Array.from({ length: 30 }, (_, k) => opt(k + 1, week, `Week ${k + 1}`)).join('')}</select></label>
+      <button class="btn primary" type="submit">Move this one</button><button type="button" class="btn" data-act="close">Cancel</button></form>`);
+}
+function saveWkFix(form) {
+  const f = new FormData(form);
+  if (!acadDraft) return;
+  closeSheet(); wkChange(StudyPlan.correct(acadDraft, +form.dataset.id, String(f.get('part') || ''), +f.get('week')));
+}
 function wkAction(act, el) {
   const d = acadDraft;
   if (!d) return;
   const parts = d.plan.parts, at = parts.findIndex((p) => p.id === el.dataset.part);
   if (act === 'wk-pick') { const id = +el.dataset.id; d.pick = d.pick === id ? null : id; wkRender(); const again = $app.querySelector(`.wkchip[data-id="${id}"]`); if (again) again.focus({ preventScroll: true }); }
   else if (act === 'wk-place') wkPlace(d.pick, el.dataset.part);
-  else if (act === 'wk-week') { d.plan.week = Math.min(52, Math.max(1, d.plan.week + +el.dataset.d)); d.pick = null; render(); }
+  else if (act === 'wk-fix') openWkFix(+el.dataset.id);
   else if (act === 'wk-remove') wkChange(StudyPlan.removePart(d, el.dataset.part));
   else if (act === 'wk-up' || act === 'wk-down') { const to = at + (act === 'wk-up' ? -1 : 1); if (parts[to]) { [parts[at], parts[to]] = [parts[to], parts[at]]; render(); } }
   else if (act === 'wk-add') {
@@ -5535,7 +5560,10 @@ function wkAction(act, el) {
     let next = { plan: { ...d.plan, parts: ids.map((k) => parts.find((p) => p.id === k) || StudyPlan.makePart(k, StudyPlan.PRESET[k])).concat(parts.filter((p) => !ids.includes(p.id))) }, lanes: d.lanes };
     for (const p of parts) if (!ids.includes(p.id)) next = StudyPlan.removePart(next, p.id);
     wkChange(next);
-  } else if (act === 'wk-save') acadSavePlan(d.cid, { ...d.lanes, _plan: (({ saved, ...p }) => p)(d.plan) }, 'Saved. Every week follows your example.');
+  } else if (act === 'wk-save') {
+    const eg = StudyPlan.hasExample(d.plan), { _plan, ...old } = acad.lanes.get(d.cid) || {};
+    acadSavePlan(d.cid, { ...(eg ? d.lanes : old), _plan: (({ saved, autoLectures, ...p }) => p)(d.plan) }, eg ? 'Saved. The other weeks follow your example.' : 'Parts saved. No example yet, so sorting is automatic.');
+  }
   else if (act === 'wk-reset') { if (confirm('Forget this week’s setup and go back to automatic sorting? Your ticks stay.')) acadSavePlan(d.cid, {}, 'Back to automatic sorting'); }
   else if (act === 'wk-cancel') { acadDraft = null; location.hash = `#/academics/${d.cid}`; }
 }
@@ -5557,8 +5585,9 @@ document.addEventListener('input', (e) => {
   if (t.wkName) { const p = d.plan.parts.find((x) => x.id === t.wkName); if (p) p.name = e.target.value.trim() || 'Untitled'; }
   else if (t.wkQ !== undefined) {
     d.q = e.target.value;
-    const items = StudyPlan.arrange(wkSections(), { plan: d.plan, lanes: d.lanes, offset: wkOffset() }).items;
-    $app.querySelector('.wktray-l').innerHTML = wkTrayHtml(d, items, wkSections());
+    const sorted = wkArrange(d, wkSections());
+    if (!StudyPlan.hasExample(d.plan)) for (const i of sorted.items) i.lane = StudyPlan.OTHER;
+    $app.querySelector('.wktray-l').innerHTML = wkTrayHtml(d, sorted, wkSections());
   }
 });
 document.addEventListener('change', (e) => {
@@ -5566,7 +5595,8 @@ document.addEventListener('change', (e) => {
   if (!d || !t || route.page !== 'week-edit') return;
   if (t.wkName) wkRedrawSoon();
   else if (t.wkSkip !== undefined) { d.plan.skip = StudyPlan.cleanSkip(e.target.value); wkRedrawSoon(); }
-  else if (t.wkPer) { wkChange(StudyPlan.setPer(wkSections(), d, wkOffset(), t.wkPer, +e.target.value)); const again = $app.querySelector(`[data-wk-per="${t.wkPer}"]`); if (again) again.focus({ preventScroll: true }); }
+  else if (t.wkWeek !== undefined) { d.plan.week = +e.target.value; d.pick = null; wkRender(); }
+  else if (t.wkPer) { { const p = d.plan.parts.find((x) => x.id === t.wkPer); if (p) p.per = +e.target.value; wkRender(); } const again = $app.querySelector(`[data-wk-per="${t.wkPer}"]`); if (again) again.focus({ preventScroll: true }); }
   else if (t.wkCounts) { const p = d.plan.parts.find((x) => x.id === t.wkCounts); if (p) p.counts = e.target.checked; }
 });
 document.addEventListener('keydown', (e) => {
@@ -5623,13 +5653,13 @@ function openCourseSettings() {
     <form class="form flat" data-form="acad-course" data-id="${id}">
       <div class="f">Your week<a class="btn" href="#/academics/${id}/week">${escapeHtml(parts.map((p) => `${p.per ? `${p.per} ` : ''}${p.name}`).join(' · '))} ›</a>
         <span class="help">Choose the parts of a week, how many of each, and what goes where.</span></div>
-      <label class="f">The course’s first week is term week<input name="startWeek" type="number" inputmode="numeric" min="1" max="31" step="1" value="${(acad.offsets.get(id) || 0) + 1}">
-        <span class="help">Most start in week 1. If this course starts later, or you want its sections to line up with the term, change it. Week numbers shift to match.</span></label>
+      ${StudyPlan.hasExample(acadPlanOf(id)) ? '' : `<label class="f">The course’s first week is term week<input name="startWeek" type="number" inputmode="numeric" min="1" max="31" step="1" value="${(acad.offsets.get(id) || 0) + 1}">
+        <span class="help">Most start in week 1. If this course starts later, or you want its sections to line up with the term, change it. Week numbers shift to match.</span></label>`}
       <label class="f">Notes link<input name="notes" inputmode="url" autocapitalize="off" autocorrect="off" value="${escapeHtml(notes)}" placeholder="Link to your OneNote section"></label>
       <p class="help">In OneNote, right-click this course’s section → <b>Copy Link to Section</b>, and paste it here. Every item then has a <b>Notes</b> button that opens it. Using paper for this course? Leave it empty.</p>
       <button class="btn primary" type="submit">Save</button>
       <button type="button" class="btn" data-act="acad-copy-list">Copy how items were sorted</button>
-      <p class="help">If items land in the wrong row, copy this list and send it to Claude so the sorting can be improved. Moving one item in a week also moves its look-alikes in other weeks.</p>
+      <p class="help">If items land in the wrong row, copy this list and send it to Claude so the sorting can be improved. </p>
       <button type="button" class="btn warn" data-act="acad-untrack">Stop tracking this course</button>
     </form>`, { acad: id });
 }
@@ -5637,7 +5667,7 @@ async function acadSaveCourse(form) {
   const f = new FormData(form), id = +form.dataset.id, raw = String(f.get('notes') || '').trim(), url = cleanNotesUrl(raw);
   if (raw && !url) { toast('Paste the full link (https://… or onenote:https://…)'); return; }
   if (url.length > 2000) { toast('That link is too long to save'); return; }
-  const offset = Math.min(30, Math.max(0, Math.round(num(f.get('startWeek'), 1)) - 1));
+  const offset = f.has('startWeek') ? Math.min(30, Math.max(0, Math.round(num(f.get('startWeek'), 1)) - 1)) : acad.offsets.get(id) || 0;
   try { await acadDb.course({ course_id: id, notes_url: url, tracked: acad.tracked.has(id), week_offset: offset }); } catch (e) { toast(/schema cache|week_offset/i.test(e.message || '') ? 'Run the Academics setup in Supabase once more to save these.' : sbErr(e)); return; }
   acad.notes.set(id, url); acad.offsets.set(id, offset);
   if (acadDraft && acadDraft.cid === id) acadDraft = null; // its week numbers have shifted
@@ -5732,11 +5762,11 @@ async function acadSetLane(lane) {
   if (!cid) return;
   const data = acad.contents.get(cid), all = data ? data.sections.flatMap((s) => s.items) : [];
   const item = all.find((i) => i.id === itemId), pat = item ? StudyPlan.itemPattern(item.name) : '';
-  // the same kind of item in other weeks ("Problem set 3" → "Problem set 4") follows, unless you set it yourself
+  // the same kind of item in other weeks ("Problem set 3" → "Problem set 4") follows, unless you set it yourself or the course has an example week
   const map = { ...(acad.lanes.get(cid) || {}) };
-  const same = pat.length >= 4 ? all.filter((i) => i.id !== itemId && StudyPlan.itemPattern(i.name) === pat && !map[i.id]) : [];
+  const same = pat.length >= 4 && !StudyPlan.hasExample(acadPlanOf(cid)) ? all.filter((i) => i.id !== itemId && StudyPlan.itemPattern(i.name) === pat && !map[i.id]) : [];
   if (lane) { map[itemId] = lane; for (const i of same) map[i.id] = lane; }
-  else { delete map[itemId]; for (const i of all.filter((x) => x.id !== itemId && StudyPlan.itemPattern(x.name) === pat && pat.length >= 4)) delete map[i.id]; }
+  else { delete map[itemId]; if (!StudyPlan.hasExample(acadPlanOf(cid))) for (const i of all.filter((x) => x.id !== itemId && StudyPlan.itemPattern(x.name) === pat && pat.length >= 4)) delete map[i.id]; }
   const before = acad.lanes.get(cid);
   acad.lanes.set(cid, map);
   acadSaveCache();
@@ -7500,7 +7530,7 @@ document.addEventListener('click', (e) => {
     case 'acad-jump': acadJump(+btn.dataset.week); break;
     case 'acad-move': openLaneSheet(+btn.dataset.course, +btn.dataset.id); break;
     case 'acad-lane': acadSetLane(btn.dataset.lane); break;
-    case 'wk-pick': case 'wk-place': case 'wk-week': case 'wk-remove': case 'wk-up': case 'wk-down': case 'wk-add': case 'wk-preset': case 'wk-save': case 'wk-reset': case 'wk-cancel': wkAction(act, btn); break;
+    case 'wk-pick': case 'wk-place': case 'wk-fix': case 'wk-remove': case 'wk-up': case 'wk-down': case 'wk-add': case 'wk-preset': case 'wk-save': case 'wk-reset': case 'wk-cancel': wkAction(act, btn); break;
     case 'acad-copy-list': acadCopyList(); break;
     case 'acad-wb': acadToWhiteboard(+btn.dataset.course, +btn.dataset.id); break;
     case 'acad-plan': openAcadPlan(+btn.dataset.course, btn.dataset.id ? +btn.dataset.id : null); break;
@@ -7758,6 +7788,7 @@ document.addEventListener('submit', (e) => {
   else if (form === 'focus-stop') saveFocus(e.target);
   else if (form === 'series-new') createSeries(e.target);
   else if (form === 'acad-plan') saveAcadPlan(e.target);
+  else if (form === 'wk-fix') saveWkFix(e.target);
   else if (form === 'wb-add') wbAdd(e.target);
   else if (form === 'acad-connect') acadConnect(e.target);
   else if (form === 'acad-course') acadSaveCourse(e.target);

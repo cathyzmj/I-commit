@@ -1,14 +1,15 @@
 // How a course's Moodle items become your week. No dependencies; tested in test/studyplan.test.mjs.
 //
-// A plan is what you set up on the "Set up your week" page:
-//   { week,                    the example week you arranged (a term week)
-//     parts: [{ id, name, per, counts, at }],
-//        per: how many a week (0 = follow Moodle's own weeks) · counts: does it count towards being behind
-//        at: { id, week }: the first item of your example and its week; the rest are counted on from it
-//     ex: { itemId: partId },  what you dragged where; look-alikes in other weeks follow ("other" = not in my week)
-//     weeks: { itemId: week }, single items you put in a week by hand
-//     skip: [6] }              term weeks with no classes (reading week): counting jumps over them
-// Weeks inside at/weeks are course weeks (before the "starts in term week" shift).
+// On "Set up your week" you put items, one by one, in the parts of one example week. Nothing is sorted for
+// you there. The other weeks are then worked out from that example alone:
+//   - courses with a section per week: each item is compared with the example week's items, both the ones you
+//     placed and the ones you left out, and goes where the most similar one went;
+//   - courses grouped by type ("Lectures", "Problem sets"): the series is followed on by its numbers
+//     (lectures 1-3 placed: 4-6 come next week).
+// What resembles nothing in the example is marked unsure instead of guessed.
+// Plan: { v: 2, week (the example, a term week), parts: [{ id, name, per (0 = as many as in the example), counts }],
+//   ex: { itemId: partId }, weeks: { itemId: term week } (single corrections), skip: [6] (weeks with no classes) }
+// Without an example the course is sorted automatically, by what Moodle calls things.
 (function (root) {
   // Sorting an item into a lane uses everything Moodle tells us: the item's title, its type, its file names
   // and types (Stata .do/.dta files are workshop work, slides and recordings are lecture), and then the
@@ -60,10 +61,10 @@
     const m = /weeks?\s+(\d{1,2}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+|\s*&\s*)\d{1,2})+)/i.exec(String(text || ''));
     return m ? m[1].match(/\d{1,2}/g).map(Number) : null;
   }
-  function itemWeeks(data) {
+  function itemWeeks(data, setting) {
     const found = data.sections.map((s) => ({ s, list: parseWeekList(s.summary), its: s.items.map((i) => ({ i, k: numberInName(i) })) }));
     const maxLecture = Math.max(0, ...found.flatMap((f) => f.its.filter((x) => x.k && x.k.lecture && !x.k.explicitWeek).map((x) => x.k.n)));
-    const lpw = Math.max(1, Math.ceil(maxLecture / 10)); // lectures per week until you set it: ~10 teaching weeks
+    const lpw = setting || Math.max(1, Math.ceil(maxLecture / 10)); // lectures per week until you set it: ~10 teaching weeks
     const out = new Map(), dated = new Set(); // dated: Moodle gives the week itself, so it isn't counted
     for (const f of found) for (const { i, k } of f.its) {
       let w = null;
@@ -83,11 +84,11 @@
   // ---- your parts
   const OTHER = 'other', KINDS = ['reading', 'lecture', 'practice'], MAX_PARTS = 8, MAX_PER = 10;
   const PRESET = { reading: 'Reading', lecture: 'Lectures', practice: 'Problem sets' };
-  const makePart = (id, name, more = {}) => ({ id, name, per: 0, counts: true, at: null, ...more });
-  // Before you set anything up: the usual three parts.
-  const defaultPlan = ({ readingCounts = false, lecturesPerWeek = 0 } = {}) => ({ saved: false, week: 0, ex: {}, weeks: {}, skip: [],
-    parts: [makePart('reading', PRESET.reading, { counts: readingCounts }), makePart('lecture', PRESET.lecture, { per: lecturesPerWeek }), makePart('practice', PRESET.practice)] });
+  const makePart = (id, name, more = {}) => ({ id, name, per: 0, counts: true, ...more });
+  const defaultPlan = ({ readingCounts = false, lecturesPerWeek = 0 } = {}) => ({ v: 2, saved: false, week: 0, ex: {}, weeks: {}, skip: [], autoLectures: lecturesPerWeek,
+    parts: [makePart('reading', PRESET.reading, { counts: readingCounts }), makePart('lecture', PRESET.lecture), makePart('practice', PRESET.practice)] });
   const whole = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(+v) || 0));
+  const hasExample = (plan) => Object.keys(plan.ex).length > 0;
   // "6, 11" (or a stored list) -> [6, 11]
   const cleanSkip = (v) => [...new Set((Array.isArray(v) ? v.join(' ') : String(v || '')).match(/\d+/g) || [])].map(Number).filter((w) => w >= 1 && w <= 52).sort((a, b) => a - b).slice(0, 20);
   // The term week that is n teaching weeks on from (or back from) a week.
@@ -104,163 +105,184 @@
       const id = String((p && p.id) || '');
       if (!/^[a-z0-9]{1,20}$/.test(id) || id === OTHER || seen.has(id)) continue;
       seen.add(id);
-      parts.push(makePart(id, String(p.name || '').trim().slice(0, 40) || 'Untitled', { per: whole(p.per, 0, MAX_PER), counts: p.counts !== false,
-        at: p.at && p.at.id != null && Number.isFinite(+p.at.week) ? { id: +p.at.id, week: Math.round(+p.at.week) } : null }));
+      parts.push(makePart(id, String(p.name || '').trim().slice(0, 40) || 'Untitled', { per: raw.v === 2 ? whole(p.per, 0, MAX_PER) : 0, counts: p.counts !== false }));
     }
     if (!parts.length) return null;
     const ex = {}, weeks = {};
-    for (const [k, v] of Object.entries(raw.ex || {})) if (seen.has(v) || v === OTHER) ex[k] = v;
-    for (const [k, v] of Object.entries(raw.weeks || {})) if (Number.isFinite(+v)) weeks[k] = Math.round(+v);
-    return { saved: true, week: whole(raw.week, 0, 60), parts, ex, weeks, skip: cleanSkip(raw.skip) };
+    if (raw.v === 2) { // the first version filled weeks in by itself, so its choices aren't an example
+      for (const [k, v] of Object.entries(raw.ex || {})) if (seen.has(v)) ex[k] = v;
+      for (const [k, v] of Object.entries(raw.weeks || {})) if (Number.isFinite(+v)) weeks[k] = whole(v, 1, 60);
+    }
+    return { v: 2, saved: true, week: whole(raw.week, 0, 52), parts, ex, weeks, skip: cleanSkip(raw.skip), autoLectures: 0 };
   }
+
+  // ---- what an item is, apart from its number and its week's topic
   const singular = (w) => w.replace(/zzes$/, 'z').replace(/(ss|x|ch|sh)es$/, '$1').replace(/ies$/, 'y').replace(/([^s])s$/, '$1');
+  const STOP = new Set(['the', 'of', 'a', 'an', 'and', 'for', 'to', 'in', 'on', 'at', 'with', 'by', 'week', 'wk', 'i', 'ii', 'iii', 'iv', 'v', 'amp']);
+  const RE_CODE = /\b[a-z]{1,4}\d[a-z0-9]{2,}\b/gi; // EC2C3, GV100
+  const wordsOf = (t) => (String(t || '').toLowerCase().replace(RE_CODE, ' ').match(/\p{L}+/gu) || []).map(singular).filter((w) => !STOP.has(w));
+  const topicWords = (name) => wordsOf(String(name || '').replace(/^\s*(?:weeks?|lectures?|topics?|sessions?|units?|modules?|chapters?|parts?|seminars?|classes|class)?\s*\d+/i, ' '));
+  // The words that say what sort of thing it is. The week's own topic counts as one word, so "3. Social Welfare -
+  // Handout format" and "4. Markets and inequality - Handout format" are alike; so does "Author (2007) - Title".
+  function shapeOf(i, sectionName) {
+    if (/\((?:19|20)\d\d\)/.test(i.name)) return new Map([['~paper', 2]]);
+    let words = wordsOf(i.name);
+    const topic = new Set(sectionName ? topicWords(sectionName) : []), out = new Map();
+    if (topic.size && [...topic].filter((w) => words.includes(w)).length >= topic.size * 0.6) { words = words.filter((w) => !topic.has(w)); out.set('~topic', 2); }
+    for (const w of words) out.set(w, 1);
+    if (!out.size) out.set(`~${i.type}`, 1);
+    return out;
+  }
+  const weight = (m) => [...m.values()].reduce((a, b) => a + b, 0);
+  function alike(a, b) { // 0 to 1
+    let both = 0;
+    for (const [w, n] of a) if (b.has(w)) both += n;
+    return (2 * both) / (weight(a) + weight(b));
+  }
+  const ALIKE = 0.5;
+  function numberOf(i) { // "Lecture 12", or else the first number that isn't a year, "26/27" or part of a course code
+    const k = numberInName(i);
+    if (k) return k.n;
+    const m = /(?:^|[^\d/.])(\d{1,2})(?![\d/]|\.\d)/.exec(String(i.name || '').replace(RE_CODE, ' '));
+    return m && +m[1] ? +m[1] : null;
+  }
+  const datedWeek = (i) => { const m = /\bweeks?\s*#?\s*(\d{1,2})(?!\d)/i.exec(String(i.name || '').replace(/_/g, ' ')); return m ? +m[1] : null; };
+
+  // ---- without an example: sorted by what Moodle calls things
   // "Quizzes & tests" -> ["quiz", "test"]: the words that put an item in the part by name.
   const partWords = (name) => String(name || '').toLowerCase().split(/\s*(?:[/&,+]|\band\b)\s*/).map((t) => singular(t.trim())).filter((t) => t.length >= 3);
   const saysWord = (text, w) => new RegExp(`(?:^|[^a-z])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`, 'i').test(text);
   const partKind = (p) => laneFromText(p.name) || (KINDS.includes(p.id) ? p.id : null);
-
-  // What makes two items the same sort of thing, strongest first.
-  function likeKeys(i, byItem) {
-    const pat = itemPattern(i.name), says = laneFromText(i.name) || '', keys = [];
-    if (pat.replace(/[^a-z]/g, '').length >= 4) keys.push(`a|${pat}`);                           // "Problem set 3" / "Problem set 4"
-    const lead = /(?:^|\s)([a-z]{2,} #)(?=\s|$)/.exec(pat);
-    if (lead) keys.push(`b|${lead[1]}|${says}`);                                                // "Lecture 3: Costs" / "Lecture 4: Demand"
-    if (byItem && i.secWeek != null) keys.push(`c|${i.sid}|${says}`);                            // the same "Lectures" section
-    if (!says && !laneFromText(fileNames(i))) keys.push(`d|${i.type}|${fileExts(i)[0] || ''}`); // titles that say nothing: the same kind of file
-    return keys;
+  function autoPart(i, plan) {
+    const kind = autoLane(i);
+    const hits = plan.parts.flatMap((p) => partWords(p.name).filter((w) => saysWord(i.name || '', w)).map((w) => [p, w.length])).sort((a, b) => b[1] - a[1]);
+    const p = hits.length ? (hits.find(([x]) => partKind(x) === kind) || hits[0])[0] : plan.parts.find((x) => partKind(x) === kind);
+    return p ? p.id : OTHER;
   }
 
-  // Puts every item in a part (lane) and a week.
+  // Puts every item in a part (lane) and a week. Sections come back with the week their topic belongs to.
   function arrange(sections, { plan, lanes = {}, offset = 0 }) {
-    const skip = plan.skip || [];
-    const nth = (n) => teachingWeek(offset, n, skip); // the course's nth teaching week, as a term week
-    const guessed = sections.some((s) => s.week != null && s.weekFrom === 'order');
-    let byItem = null; // no section says a week, but the items' own titles do
+    const skip = plan.skip || [], guessed = sections.some((s) => s.week != null && s.weekFrom === 'order');
+    let byItem = null; // no section says a week, but the items' own titles do: the sections are types, not weeks
     if (guessed) {
-      const probe = itemWeeks({ sections }), known = [...probe.weeks.values()].filter((w) => w != null);
+      const probe = itemWeeks({ sections }, plan.autoLectures), known = [...probe.weeks.values()].filter((w) => w != null);
       if (known.length >= 3 && new Set(known).size >= 2) byItem = probe;
     }
-    const named = (s) => s.week != null && s.weekFrom === 'name';
-    const items = sections.flatMap((s, si) => s.items.map((i, ii) => {
-      const num = numberInName(i), titled = num && num.explicitWeek ? num.n : null;
-      // Moodle says "Week 4" in so many words: that beats counting
-      const sure = titled != null ? titled : named(s) && /\bweeks?\s*\d/i.test(s.name) ? s.week : null;
-      return { ...i, section: s.name, sid: s.id, secWeek: s.week, secNamed: named(s), order: si * 1000 + ii, hint: weekHint(s), num, sure };
-    }));
+    const weekly = (s) => !byItem && s.week != null, says = (s) => /\bweeks?\s*\d/i.test(s.name);
+    const items = sections.flatMap((s, si) => s.items.map((i, ii) => ({ ...i, section: s.name, sid: s.id, order: si * 1000 + ii, hint: weekHint(s), lane: OTHER, week: null })));
+    const secOf = new Map(sections.map((s) => [s.id, s])), secWeeks = new Map(), series = {};
 
-    // which part
-    const ids = new Set(plan.parts.map((p) => p.id)), votes = new Map();
-    for (const i of items) {
-      const p = plan.ex[i.id];
-      if (p) for (const k of likeKeys(i, byItem)) { const v = votes.get(k) || votes.set(k, {}).get(k); v[p] = (v[p] || 0) + 1; }
-    }
-    const words = plan.parts.map((p) => [p, partWords(p.name)]);
-    const partFor = (i) => {
-      const own = lanes[i.id] || plan.ex[i.id];
-      if (own && (ids.has(own) || own === OTHER)) return own;
-      for (const k of likeKeys(i, byItem)) {
-        const v = votes.get(k);
-        if (v) return Object.entries(v).sort((a, b) => b[1] - a[1] || (a[0] === OTHER) - (b[0] === OTHER))[0][0];
+    if (!hasExample(plan)) {
+      for (const s of sections) secWeeks.set(s.id, weekly(s) ? s.week + offset : null);
+      for (const i of items) {
+        i.lane = autoPart(i, plan);
+        const own = byItem && byItem.weeks.get(i.id);
+        i.week = !byItem ? secWeeks.get(i.sid) : own == null ? null : byItem.dated.has(i.id) ? own + offset : teachingWeek(offset, own, skip);
       }
-      const kind = autoLane(i), text = `${i.name || ''}`.toLowerCase();
-      const hits = words.flatMap(([p, ws]) => ws.filter((w) => saysWord(text, w)).map((w) => [p, w.length])).sort((a, b) => b[1] - a[1]);
-      if (hits.length) return (hits.find(([p]) => partKind(p) === kind) || hits[0])[0].id;
-      const p = plan.parts.find((x) => partKind(x) === kind);
-      return p ? p.id : OTHER;
-    };
-    for (const i of items) { i.lane = partFor(i); i.week = null; i.unit = null; }
-
-    // which week: parts with a number a week are counted through in order
-    for (const p of plan.parts) {
-      const all = items.filter((i) => i.lane === p.id && i.sure == null);
-      const inWeeks = all.filter((i) => i.secWeek != null), numbered = all.filter((i) => i.num);
-      const useNum = numbered.length > 0 && numbered.length * 2 >= all.length;
-      const homes = new Map(); // does the numbering start again in every section ("Lecture 1" in each topic)?
-      for (const i of numbered) if (i.secNamed) (homes.get(i.num.n) || homes.set(i.num.n, new Set()).get(i.num.n)).add(i.sid);
-      const restarts = [...homes.values()].some((x) => x.size > 1);
-      if (useNum && !restarts) for (const i of numbered) i.unit = i.num.n;
-      else {
-        const seen = new Map();
-        for (const i of (inWeeks.length ? inWeeks : all)) {
-          const k = i.num ? `${i.sid}:${i.num.n}` : `i${i.id}`;
-          if (!seen.has(k)) seen.set(k, seen.size + 1);
-          i.unit = seen.get(k);
+    } else {
+      const W = plan.week, placed = items.filter((i) => plan.ex[i.id]);
+      for (const i of items) i.shape = shapeOf(i, weekly(secOf.get(i.sid)) ? i.section : '');
+      // --- a section per week
+      const mine = [...new Set(placed.filter((i) => weekly(secOf.get(i.sid))).map((i) => i.sid))], from = mine.map((id) => secOf.get(id).week);
+      const first = from.length ? Math.min(...from) : null, each = Math.max(1, new Set(from).size); // e.g. three "Lecture n" sections made up your week
+      for (const s of sections) {
+        if (!weekly(s)) secWeeks.set(s.id, null);
+        else if (first == null) secWeeks.set(s.id, says(s) ? s.week + offset : teachingWeek(offset, s.week, skip));
+        else if (mine.includes(s.id)) secWeeks.set(s.id, W);
+        else secWeeks.set(s.id, each === 1 && says(s) ? s.week + W - first : teachingWeek(W, Math.floor((s.week - first) / each), skip));
+      }
+      const known = items.filter((i) => mine.includes(i.sid));
+      for (const i of items) {
+        if (!weekly(secOf.get(i.sid))) continue;
+        i.week = secWeeks.get(i.sid);
+        if (known.includes(i)) { i.leftOut = true; continue; } // yours: placed below, or left out on purpose
+        let best = null;
+        for (const k of known) {
+          let n = alike(i.shape, k.shape);
+          if (n < ALIKE) continue;
+          n += (k.type === i.type ? 0.03 : 0) + (plan.ex[k.id] ? 0.01 : 0);
+          if (!best || n > best.n) best = { n, k };
         }
+        if (!best) i.unsure = true;
+        else if (plan.ex[best.k.id]) i.lane = plan.ex[best.k.id];
+        else i.leftOut = true;
       }
-      if (!p.per) continue;
-      const first = p.at ? all.find((i) => i.id === p.at.id && i.unit != null) : null;
-      const from = first ? first.unit : 1, start = first ? p.at.week + offset : nth(1);
-      for (const i of all) if (i.unit != null) { i.week = teachingWeek(start, Math.floor((i.unit - from) / p.per), skip); i.counted = true; }
+      // --- sections by type: follow each series you placed something from
+      const groups = [];
+      for (const e of placed.filter((i) => !weekly(secOf.get(i.sid))).sort((a, b) => a.order - b.order)) {
+        const g = groups.find((x) => x.sid === e.sid && x.part === plan.ex[e.id] && alike(x.shape, e.shape) >= 0.99);
+        if (g) g.eg.push(e); else groups.push({ sid: e.sid, part: plan.ex[e.id], shape: e.shape, eg: [e] });
+      }
+      for (const g of groups) {
+        const others = items.filter((i) => i.sid === g.sid && !plan.ex[i.id] && i.lane === OTHER), per = plan.parts.find((p) => p.id === g.part).per;
+        const near = (i) => alike(i.shape, g.shape), put = (i, week) => { i.lane = g.part; i.week = week; };
+        const closer = (i) => !groups.some((x) => x !== g && x.sid === g.sid && alike(i.shape, x.shape) > near(i)); // another series you placed fits better
+        const dates = g.eg.map(datedWeek);
+        if (dates.every((w) => w != null)) { // "Lecture slides week 3": the title says it
+          const shift = W - Math.min(...dates), taken = new Set(g.eg.map(() => W));
+          const fits = others.filter((i) => near(i) >= ALIKE && closer(i)), dated = fits.filter((i) => datedWeek(i) != null);
+          for (const i of dated) { put(i, datedWeek(i) + shift); taken.add(i.week); }
+          for (const i of fits) { // one that forgot to say its week follows the one before it
+            if (datedWeek(i) != null) continue;
+            const before = [...dated, ...g.eg].filter((x) => x.order < i.order).sort((a, b) => b.order - a.order)[0];
+            const wk = before ? teachingWeek(before.week == null ? W : before.week, 1, skip) : null;
+            if (wk != null && !taken.has(wk)) { put(i, wk); taken.add(wk); }
+          }
+          continue;
+        }
+        const nums = g.eg.map(numberOf);
+        if (nums.every((n) => n != null)) { // "Lecture 4", counted on from yours
+          const start = Math.min(...nums), k = per || new Set(nums).size, have = new Set(nums), list = parseWeekList(secOf.get(g.sid).summary);
+          const weekFor = (n) => (list && list[n - 1] != null && list[start - 1] != null && new Set(nums).size === 1 && !per ? list[n - 1] + W - list[start - 1] : teachingWeek(W, Math.floor((n - start) / k), skip));
+          const same = others.filter((i) => numberOf(i) != null && closer(i) && near(i) >= 0.99);
+          for (const i of same) { put(i, weekFor(numberOf(i))); have.add(numberOf(i)); }
+          // a slightly different title ("Interactive Seession 2 - Workshop") joins only where a number is missing
+          const lead = [...g.shape.keys()][0];
+          for (const i of others) {
+            const n = numberOf(i);
+            if (i.lane === OTHER && n != null && !have.has(n) && closer(i) && n < Math.max(...have) + 2 && (near(i) >= 0.6 || i.shape.has(lead))) { put(i, weekFor(n)); have.add(n); }
+          }
+          series[g.part] = Math.max(series[g.part] || 0, k);
+          continue;
+        }
+        // no numbers: a list of the same sort of thing, taken in Moodle's order
+        const list = laneFromText(g.shape.has('~paper') ? 'reading' : secOf.get(g.sid).name) ? others.filter((i) => i.type === g.eg[0].type) : others.filter((i) => near(i) >= ALIKE);
+        const row = [...g.eg, ...list.filter((i) => numberOf(i) == null && closer(i))].sort((a, b) => a.order - b.order);
+        if (row.length < g.eg.length + 2) continue; // too few to call a pattern
+        const k = per || g.eg.length, start = row.indexOf(g.eg[0]);
+        for (const i of row) if (!plan.ex[i.id]) put(i, teachingWeek(W, Math.floor((row.indexOf(i) - start) / k), skip));
+        series[g.part] = Math.max(series[g.part] || 0, k);
+      }
+      for (const i of placed) Object.assign(i, { lane: plan.ex[i.id], week: W, placed: true, leftOut: false });
     }
-    // a section whose items were counted into other weeks takes the rest of its items (and its topic) along
-    const secWeeks = new Map();
-    for (const s of sections) {
-      if (byItem || s.week == null) { secWeeks.set(s.id, null); continue; }
-      const moved = items.filter((i) => i.sid === s.id && i.counted).map((i) => i.week);
-      secWeeks.set(s.id, moved.length && !/\bweeks?\s*\d/i.test(s.name) ? Math.min(...moved) : s.week + offset);
-    }
+    // single corrections win
+    const ids = new Set(plan.parts.map((p) => p.id));
     for (const i of items) {
-      if (!i.counted) {
-        const own = byItem ? byItem.weeks.get(i.id) : null;
-        i.week = i.sure != null ? i.sure + offset : byItem ? (own == null ? null : byItem.dated.has(i.id) ? own + offset : nth(own)) : secWeeks.get(i.sid);
-      }
-      if (plan.weeks[i.id] != null) i.week = plan.weeks[i.id] + offset;
+      if (!i.placed && lanes[i.id] && (ids.has(lanes[i.id]) || lanes[i.id] === OTHER)) { i.lane = lanes[i.id]; i.unsure = false; i.leftOut = i.lane === OTHER; }
+      if (!i.placed && plan.weeks[i.id] != null) i.week = plan.weeks[i.id];
       if (i.week != null && (i.week < 1 || i.week > 60)) i.week = null;
     }
-    return { items, secWeeks, guessed, byItem: !!byItem };
+    return { items, secWeeks, guessed, byItem: !!byItem, series };
   }
 
   // ---- changing the plan (each gives back a new { plan, lanes })
   const copy = ({ plan, lanes }) => ({ plan: { ...plan, parts: plan.parts.map((p) => ({ ...p })), ex: { ...plan.ex }, weeks: { ...plan.weeks } }, lanes: { ...lanes } });
-  const unitsOf = (list) => new Set(list.map((i) => i.unit).filter((u) => u != null));
-  const lowest = (list) => list.filter((i) => i.unit != null).sort((a, b) => a.unit - b.unit)[0];
-
-  // Drop an item in a part of the example week, or out of it (partId "other").
-  function place(sections, draft, offset, itemId, partId) {
-    const d = copy(draft), week = d.plan.week, before = arrange(sections, { ...d, offset });
-    const it = before.items.find((i) => i.id === itemId);
-    if (!it || (partId !== OTHER && !d.plan.parts.some((p) => p.id === partId))) return draft;
-    const now = () => arrange(sections, { ...d, offset }).items;
-    delete d.plan.weeks[itemId];
-    if (partId === OTHER) {
-      const p = d.plan.parts.find((x) => x.id === it.lane);
-      const rest = before.items.filter((i) => i.lane === it.lane && i.week === week && i.unit != null && i.unit !== it.unit);
-      if (p && p.per && it.unit != null && rest.length) { // one fewer a week: it moves on to the next week
-        const kept = { per: p.per, at: p.at };
-        p.per = unitsOf(rest).size; p.at = { id: lowest(rest).id, week: week - offset };
-        const after = now().find((i) => i.id === itemId);
-        if (after.week !== week) return d;
-        Object.assign(p, kept);
-      }
-      delete d.lanes[itemId];
-      d.plan.ex[itemId] = OTHER;
-      return d;
-    }
-    // your example now decides for its look-alikes, over any earlier choice made item by item
-    const keys = new Set(likeKeys(it, before.byItem).filter((k) => /^[ab]/.test(k)));
-    for (const i of before.items) if (i.id === itemId || likeKeys(i, before.byItem).some((k) => keys.has(k))) { delete d.lanes[i.id]; if (i.lane !== partId || i.id === itemId) delete d.plan.ex[i.id]; }
-    d.plan.ex[itemId] = partId;
+  // Put one item in a part of the example week, or take it out (partId "other"). Only that item moves.
+  function place(draft, itemId, partId) {
+    const d = copy(draft);
+    delete d.lanes[itemId]; delete d.plan.weeks[itemId]; delete d.plan.ex[itemId];
     const p = d.plan.parts.find((x) => x.id === partId);
-    let items = now(), me = items.find((i) => i.id === itemId);
-    if (me.week !== week && me.sure == null && me.unit != null && (me.num || before.guessed)) {
-      // it comes from another week and can be counted: the example says how many a week, and where to start
-      const shown = [...items.filter((i) => i.lane === partId && i.week === week && i.unit != null), me], kept = { per: p.per, at: p.at };
-      p.per = Math.min(MAX_PER, Math.max(p.per, unitsOf(shown).size)); p.at = { id: lowest(shown).id, week: week - offset };
-      items = now(); me = items.find((i) => i.id === itemId);
-      if (me.week !== week) Object.assign(p, kept);
+    if (p) {
+      d.plan.ex[itemId] = partId;
+      if (p.per && Object.values(d.plan.ex).filter((x) => x === partId).length > p.per) p.per = 0; // you've placed more than the number set: go by the example
     }
-    if (me.week !== week) d.plan.weeks[itemId] = week - offset;
     return d;
   }
-  // "3 a week" (0 = follow Moodle).
-  function setPer(sections, draft, offset, partId, per) {
-    const d = copy(draft), p = d.plan.parts.find((x) => x.id === partId);
-    if (!p) return draft;
-    const items = arrange(sections, { ...d, offset }).items;
-    p.per = whole(per, 0, MAX_PER);
-    for (const i of items) if (i.lane === partId) delete d.plan.weeks[i.id];
-    const first = p.at && items.find((i) => i.id === p.at.id);
-    if (!p.per || !first || first.unit == null || (first.unit - 1) % p.per) p.at = null; // e.g. week 2 of "3 a week" starts at lecture 4, not 2
+  // Correct one item in another week; an empty part or week goes back to the pattern.
+  function correct(draft, itemId, partId, week) {
+    const d = copy(draft);
+    if (partId) d.lanes[itemId] = partId; else delete d.lanes[itemId];
+    if (week) d.plan.weeks[itemId] = whole(week, 1, 60); else delete d.plan.weeks[itemId];
     return d;
   }
   function removePart(draft, partId) {
@@ -271,7 +293,7 @@
     return d;
   }
 
-  const api = { laneFromText, autoLane, itemPattern, itemWeeks, defaultPlan, cleanPlan, makePart, arrange, place, setPer, removePart, cleanSkip, OTHER, PRESET, MAX_PARTS, MAX_PER };
+  const api = { laneFromText, autoLane, itemPattern, itemWeeks, defaultPlan, cleanPlan, hasExample, makePart, arrange, place, correct, removePart, cleanSkip, OTHER, PRESET, MAX_PARTS, MAX_PER };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.StudyPlan = api;
 })(typeof window !== 'undefined' ? window : globalThis);

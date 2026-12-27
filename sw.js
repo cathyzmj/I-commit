@@ -1,5 +1,5 @@
 // Offline cache. Bump CACHE when you add or rename files so old caches are cleared.
-const CACHE = 'wct-v111';
+const CACHE = 'wct-v112';
 const ASSETS = [
   './', './index.html', './styles.css', './app.js', './splash.js', './crayon.js', './garden.js', './garden3d.js', './worldmap.js', './world-110m.js', './ics.js', './studyplan.js', './vendor/supabase.js', './manifest.webmanifest',
   './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png',
