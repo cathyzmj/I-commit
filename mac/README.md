@@ -37,7 +37,7 @@ Apple, and feeds the widget.
 - To try a copy running on this Mac, add the launch argument `-home http://localhost:8766/` (debug builds only).
 - A real phone or TestFlight needs the team ID of a paid Apple Developer account in `Local.xcconfig`.
 
-Our tree widget (`Widget/TreeWidget.swift`, iPhone only): the shared tree with its day and streak, in small,
+Grow a tree widget (`Widget/TreeWidget.swift`, iPhone only): the shared tree with its day and streak, in small,
 medium, large and Lock Screen sizes. The page draws a still of the tree by itself (`Garden3D.picture`) whenever it
 would look different; the app saves it with `treeSnapshot()` in the app group (`Shared/Tree.swift`). It
 updates while the app is open, so after a day away it says "Open to see today". The gallery's sample picture

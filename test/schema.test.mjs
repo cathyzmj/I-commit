@@ -305,10 +305,30 @@ assert.equal((await as('mia', 'select reports_waiting() n'))[0].n, 1, 'the owner
 assert.equal((await as('han', 'select reports_waiting() n'))[0].n, 0, 'nobody else is');
 assert.equal((await as('han', 'select * from app_admins')).length, 0);
 
+// --- the whiteboard: everyone in the tree reads it, you write as yourself and wipe off only your own
+const boardSql = fs.readFileSync(new URL('../supabase/board.sql', import.meta.url), 'utf8');
+await db.exec(boardSql);
+await db.exec(boardSql); // safe to run again
+const write = 'insert into pact_messages (pact_id, body) values ($1, $2)';
+await as('han', write, [oak, 'Back at 7']);
+await as('eve', write, [oak, 'rude message']);
+assert.equal((await as('han', 'select * from pact_messages')).length, 2, 'both see both');
+assert.equal((await as('mia', 'select * from pact_messages')).length, 0, 'outsiders see nothing');
+await fails('mia', write, [oak, 'hi'], /row-level security/);
+await fails('han', write, [oak, '  '], /check/);
+await fails('han', write, [oak, 'x'.repeat(301)], /check/);
+await fails('han', 'insert into pact_messages (pact_id, user_id, body) values ($1, $2, $3)', [oak, ids.eve, 'not me'], /row-level security/);
+await as('eve', "delete from pact_messages where body = 'Back at 7'");
+await as('eve', "update pact_messages set body = 'changed'");
+assert.deepEqual((await as('han', 'select body from pact_messages order by body')).map((r) => r.body), ['Back at 7', 'rude message'], 'nobody else can wipe off or change yours');
+await as('han', "select report_user($1, 'harassment')", [ids.eve]);
+assert.deepEqual((await rows("select shared from reports where reason = 'harassment'"))[0].shared.board, ['rude message'], 'a report keeps what they wrote');
+await db.exec("delete from reports where reason = 'harassment'");
+
 await as('han', 'select block_user($1)', [ids.eve]);
 await as('han', 'select block_user($1)', [ids.eve]); // twice is fine
 assert.deepEqual((await as('han', 'select user_id from pact_members where pact_id = $1', [oak])).map((r) => r.user_id), [ids.han], 'they leave your tree');
-for (const table of ['pact_days', 'pact_five', 'pact_tasks']) {
+for (const table of ['pact_days', 'pact_five', 'pact_tasks', 'pact_messages']) {
   const col = table === 'pact_tasks' ? 'owner_id' : 'user_id';
   assert.equal((await rows(`select * from ${table} where pact_id = $1 and ${col} = $2`, [oak, ids.eve])).length, 0, `their ${table} are gone`);
 }

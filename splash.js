@@ -7,7 +7,7 @@
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let night = false;
   try { const n = localStorage.getItem('night'), h = new Date().getHours(); night = n === 'on' || (n !== 'off' && (h >= 21 || h < 7)); } catch {}
-  // five slices with small gaps, in the areas' colours: Routine, Academics, Career, Projects, Our Tree
+  // five slices with small gaps, in the areas' colours: Routine, Academics, Career, Projects, Grow a tree
   const colours = ['#F4C0D1', '#B5D4F4', '#FAC775', '#CECBF6', '#C0DD97'], R = 104, r = 50, gap = 2.2;
   const pt = (a, rad) => [Math.sin(a * Math.PI / 180) * rad, -Math.cos(a * Math.PI / 180) * rad];
   const sector = (a0, a1) => { const [x0, y0] = pt(a0, R), [x1, y1] = pt(a1, R), [x2, y2] = pt(a1, r), [x3, y3] = pt(a0, r); return `M${x0} ${y0}A${R} ${R} 0 0 1 ${x1} ${y1}L${x2} ${y2}A${r} ${r} 0 0 0 ${x3} ${y3}Z`; };

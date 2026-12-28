@@ -46,7 +46,7 @@ enum TreeStore {
 }
 
 extension Tree {
-    static let sample = Tree(v: 1, day: iso(.now), name: "Our tree", state: "growing", stage: "Young tree", good: 4, of: 7,
+    static let sample = Tree(v: 1, day: iso(.now), name: "Grow a tree", state: "growing", stage: "Young tree", good: 4, of: 7,
                              left: 3, fruit: "", streak: 12, goodToday: false, me: true, others: [Person(n: "Sam", done: false)])
 
     static func iso(_ date: Date) -> String { formatter.string(from: date) }

@@ -3,7 +3,7 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
-/// "Our tree": the tree by itself as it looks in the app, the day it's on and your streak.
+/// "Grow a tree": the tree by itself as it looks in the app, the day it's on and your streak.
 /// The app draws the picture (Garden3D.picture in garden3d.js); the words are drawn here.
 struct TreeEntry: TimelineEntry {
     let date: Date
@@ -30,7 +30,7 @@ struct TreeProvider: TimelineProvider {
 struct TreeWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: "TreeWidget", provider: TreeProvider()) { TreeWidgetView(entry: $0) }
-            .configurationDisplayName("Our tree")
+            .configurationDisplayName("Grow a tree")
             .description("The tree you’re growing together, its day and your streak.")
             .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryCircular, .accessoryRectangular, .accessoryInline])
     }
@@ -276,7 +276,7 @@ private struct Circular: View {
             }
         }
         .gaugeStyle(.accessoryCircularCapacity)
-        .accessibilityLabel(tree.map { "Our tree, day \($0.good) of \($0.of), \($0.streak)-day streak" } ?? "Our tree")
+        .accessibilityLabel(tree.map { "Grow a tree, day \($0.good) of \($0.of), \($0.streak)-day streak" } ?? "Grow a tree")
     }
 }
 
