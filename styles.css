@@ -1770,3 +1770,53 @@ body.night .bb-sec > form[data-form="buy-add"] input { background: transparent; 
 .msgboard .c-gold { background: #fff1a6; } .msgboard .c-sky { background: #d3ecf8; } .msgboard .c-salmon { background: #ffd5cc; } .msgboard .c-mint { background: #d5f5d1; } .msgboard .c-lilac { background: #e7ddfb; }
 .msgboard .msg-empty, .g3-panel .msgboard .msg-empty { margin: 14px 0; text-align: center; font-size: 13.5px; color: #5f6d5c; }
 .g3-panel form.inline input { min-width: 0; }
+
+/* ---------- Academics: "Set up your week" ---------- */
+.asetup { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.asetup p { margin: 2px 0 0; }
+.asetup .btn { text-decoration: none; }
+a.icon-btn { text-decoration: none; }
+.wkintro { margin: 6px 4px 10px; font-size: 14px; color: var(--muted); }
+.wksetup { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 14px; align-items: start; margin-bottom: 14px; }
+.wksetup > .card { margin: 0; }
+.wkpick { width: auto; margin-left: auto; }
+.wkpart { border: 1.5px solid var(--line); border-radius: 14px; padding: 10px 12px; margin-bottom: 10px; background: rgba(255, 255, 255, 0.4); }
+.wkpart.placing { border-color: var(--accent); }
+.wkpart.drop-on, .wktray.drop-on { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent); }
+.wkpart-h { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wkpart-h input { flex: 1 1 130px; min-width: 0; width: auto; font-weight: 650; }
+.wkpart-h select { width: auto; flex: none; }
+.wkpart-b { display: flex; margin-left: auto; }
+.wkpart-b .mini-btn { padding: 6px 9px; }
+.wkpart-b .mini-btn:disabled { opacity: .3; }
+.wkdrop { min-height: 46px; margin: 8px 0; display: flex; flex-direction: column; gap: 6px; }
+.wkcounts { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--muted); }
+.wkcounts input { width: auto; margin: 0; }
+.wkchip { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 10px; background: var(--card-solid); border: 1px solid var(--line); cursor: grab; user-select: none; -webkit-user-select: none; font-size: 13.5px; }
+.wkchip .wname { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.wkchip small { color: var(--muted); font-size: 11.5px; text-align: right; }
+.wkchip.picked { box-shadow: 0 0 0 2px var(--accent); }
+.wkchip.lifted { opacity: .4; }
+.wkgrip { font-style: normal; color: var(--muted); touch-action: none; padding: 4px 2px; margin: -4px 0; } /* on a touch screen, drag by this; the rest of the item scrolls the page */
+.wktray input[type="search"] { width: 100%; margin: 6px 0 8px; }
+.wktray-l { max-height: 70vh; overflow-y: auto; padding: 2px; }
+.wksec summary { display: flex; justify-content: space-between; gap: 8px; padding: 8px 2px; cursor: pointer; font-size: 13px; }
+.wksec summary small { color: var(--muted); }
+.wksec .wkchip { margin-bottom: 6px; }
+.wkskip { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; }
+.wkskip input { width: 90px; }
+.wkprev-x { overflow-x: auto; }
+.wkprev { border-collapse: collapse; width: 100%; font-size: 13px; }
+.wkprev th, .wkprev td { text-align: left; vertical-align: top; padding: 8px 10px; border-top: 1px solid var(--line); min-width: 130px; }
+.wkprev th:first-child { min-width: 64px; }
+.wkprev thead th { border-top: 0; color: var(--muted); font-weight: 600; }
+.wkprev th small { display: block; font-weight: 500; font-size: 11px; color: var(--muted); }
+.wkprev td span, .wkprev td button { display: block; }
+.wkprev td button { border: 0; background: none; padding: 1px 0; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.wkprev td button:hover { text-decoration: underline; }
+.wkprev .unsure button { color: var(--warn); }
+.wkprev td em { color: var(--muted); }
+.wkprev .eg { background: rgba(255, 215, 0, 0.12); }
+.wkfoot { margin: 14px 4px 90px; }
+@media (max-width: 860px) { .wksetup { grid-template-columns: 1fr; } .wktray-l { max-height: 50vh; } }
+body.night .wkpart { background: rgba(255, 255, 255, .04); }

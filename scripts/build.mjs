@@ -6,7 +6,7 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(decodeURIComponent(new URL(import.meta.url).pathname)), '..');
 const dist = path.join(root, 'dist');
 const PUBLIC = [
-  'index.html', 'styles.css', 'app.js', 'splash.js', 'crayon.js', 'garden.js', 'garden3d.js', 'worldmap.js', 'world-110m.js', 'ics.js', 'sw.js', 'manifest.webmanifest',
+  'index.html', 'styles.css', 'app.js', 'splash.js', 'crayon.js', 'garden.js', 'garden3d.js', 'worldmap.js', 'world-110m.js', 'ics.js', 'studyplan.js', 'sw.js', 'manifest.webmanifest',
   'icons', 'vendor', 'templates', 'privacy.html', 'terms.html', 'legal.css',
 ];
 

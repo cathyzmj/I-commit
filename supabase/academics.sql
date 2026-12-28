@@ -21,8 +21,10 @@ create table if not exists public.academic_courses (
   primary key (user_id, course_id)
 );
 
--- Added later (running this file again upgrades an existing table): how the course is studied, and
--- any item you've moved to a different category (reading / lecture / practice / other).
+-- Added later (running this file again upgrades an existing table). lanes: any item you've moved to a
+-- different part of the week, and under "_plan" the week you set up (its parts, how many of each, your
+-- example; see studyplan.js). kind and lectures_per_week are no longer written: they only fill in the
+-- starting plan of a course that was set up before this.
 alter table public.academic_courses add column if not exists kind text not null default 'quant';
 alter table public.academic_courses drop constraint if exists academic_courses_kind_check;
 alter table public.academic_courses add constraint academic_courses_kind_check check (kind in ('quant', 'qual'));
