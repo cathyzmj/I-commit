@@ -15,6 +15,12 @@ binding = "DB"
 database_name = "commitments"
 database_id = "6b7c442c-a774-4dec-a005-7dad6de51fb2"
 
+# Previews: Cloudflare builds one for each pull request, and the build fails without this block.
+# It's empty on purpose: a preview gets no database, so unmerged code can't touch real data. The app opens,
+# but sync, sign-in and the other server features that need the database don't work there. To try those,
+# create a second D1 database and add it as [[previews.d1_databases]]; never use the live one.
+[previews]
+
 # No scheduled jobs (an empty list removes the old every-minute one).
 [triggers]
 crons = []
