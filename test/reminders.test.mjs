@@ -31,4 +31,14 @@ assert.equal(await save(true), '', 'once a day');
 assert.equal(await save(false), 'push_unregister', 'switched off: the address goes');
 assert.equal(await save(false), '');
 assert.equal(await save(true), 'push_register', 'allowed again');
+
+// The iPhone's "Allow notifications?" window: asked once, signed in, and only while it's still unanswered.
+const sent = [];
+Object.assign(ctx, { notifyAllowed: null, state: null, document: { hidden: false }, deviceName: () => 'iPhone', nativeBridge: () => ({ postMessage: (m) => sent.push(m.type) }),
+  DEVICE_REMINDERS: { on: false, lead: 10 }, sentReminders: '', pushDeviceReminders() {}, route: {}, typing: () => false, render() {} });
+vm.runInContext(cut('function nativeNotifyResult', 'if (nativeBridge()) {\n  setInterval'), ctx);
+ctx.askToNotify(); assert.equal(sent.length, 0, 'not signed in yet');
+ctx.state = { account: { email: 'a' } }; ctx.askToNotify(); ctx.askToNotify(); assert.deepEqual(sent, ['reminders-ask']);
+ctx.nativeNotifyResult(true); assert.equal(JSON.parse(store.deviceReminders).on, true, 'allowed: reminders start');
+store.deviceReminders = '{"on":false}'; ctx.nativeNotifyResult(true); assert.equal(store.deviceReminders, '{"on":false}', 'your own choice stays');
 console.log('ALL REMINDER TESTS PASSED');

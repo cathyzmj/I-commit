@@ -2701,7 +2701,7 @@ function gardenTasksHtml(p, me, others) {
     ${mineToday ? `<form class="inline bnote" data-form="buddy-note"><input name="note" maxlength="140" placeholder="Leave a note, e.g. SHL numerical 14/18" value="${escapeHtml(mineToday.n || '')}"><button class="mini-btn" type="submit">Save note</button></form>` : ''}
     ${waiting.length ? `<button class="btn full" data-act="buddy-nudge">Nudge ${escapeHtml(waiting.map((m) => m.name).join(' & '))} 👀</button>` : ''}
     ${others.length && nativeBridge() && notifyAllowed !== true ? (notifyAllowed === false
-      ? `<p class="help">Notifications are off for I Commit!, so ${escapeHtml(others[0].name.split(' ')[0])}’s nudges won’t show. Turn them on in Settings → Notifications.</p>`
+      ? `<p class="help">Notifications are off for I Commit!, so ${escapeHtml(others[0].name.split(' ')[0])}’s nudges won’t show. Turn them on in Settings → Notifications.</p>${deviceName() === 'iPhone' ? SETTINGS_LINK : ''}`
       : `<button class="btn full push-allow" data-act="push-allow">Get ${escapeHtml(others[0].name.split(' ')[0])}’s nudges on this phone 🔔</button>`) : ''}
   </section>`;
 }
@@ -4114,6 +4114,7 @@ const nativeBridge = () => (/(ICommitApp|CommitmentsMac)\/(1\.[1-9]|[2-9])/.test
 const deviceName = () => (/CommitmentsMac/.test(navigator.userAgent) ? 'Mac' : 'iPhone');
 const DEVICE_REMINDERS = { on: false, timed: true, lead: 10, deadlines: true, deadlineTime: '09:00', routines: true, nudgeTime: '20:00', summary: true, summaryTime: '07:30' };
 const REMINDER_MAX = 60; // iOS keeps at most 64 waiting
+const SETTINGS_LINK = '<a class="btn full" href="app-settings:">Open iPhone Settings</a>'; // I Commit!'s own page there
 let notifyAllowed = null; // what the device says: true, false, or null (not asked or not known)
 function deviceReminders() {
   try { return { ...DEVICE_REMINDERS, ...JSON.parse(localStorage.getItem('deviceReminders') || '{}') }; } catch { return { ...DEVICE_REMINDERS }; }
@@ -4165,15 +4166,29 @@ function pushDeviceReminders() {
 // Called from Swift: the app answers here after asking for, or checking, permission to notify.
 function nativeNotifyResult(allowed) {
   notifyAllowed = !!allowed;
+  // Said yes to the question asked on opening: reminders start, unless you've already chosen here.
+  if (allowed && askedOnOpen && !localStorage.getItem('deviceReminders')) localStorage.setItem('deviceReminders', JSON.stringify({ ...DEVICE_REMINDERS, on: true }));
+  askedOnOpen = false;
   savePushDevice();
   sentReminders = '';
   pushDeviceReminders();
-  if ((route.page === 'notify' || route.tab === 'buddy') && !typing()) render();
+  if ((route.page === 'notify' || ['buddy', 'plan'].includes(route.tab)) && !typing()) render();
+}
+// The iPhone's own "Allow notifications?" window, once you're in the app (signed in, not a guest). iOS shows it
+// only once, and lists the app under Settings → Notifications only after it. The app doesn't answer
+// 'reminders-status' while the question is open, so no answer a moment later means it's still to ask.
+let askedOnOpen = false, askedThisVisit = false;
+function askToNotify() {
+  if (askedThisVisit || notifyAllowed !== null || !nativeBridge() || deviceName() !== 'iPhone') return;
+  if (document.hidden || !state || !state.account) return;
+  askedThisVisit = askedOnOpen = true;
+  nativeBridge().postMessage({ type: 'reminders-ask' });
 }
 if (nativeBridge()) {
   setInterval(pushDeviceReminders, 15e3);
   document.addEventListener('visibilitychange', () => { pushDeviceReminders(); if (document.visibilityState === 'visible') nativeBridge().postMessage({ type: 'reminders-status' }); });
   setTimeout(() => { nativeBridge().postMessage({ type: 'reminders-status' }); }, 1500);
+  setTimeout(() => { askToNotify(); setInterval(askToNotify, 3000); }, 4000); // again later: you may sign in after opening
 }
 function saveDeviceReminders(form) {
   const before = deviceReminders(), p = { ...before };
@@ -4338,7 +4353,7 @@ function deviceRemindersHtml() {
   return `<form class="card" data-form="device-reminders" data-section="On this ${name}">
       <div class="card-head"><h2>On this ${name}</h2></div>
       <label class="toggle-row"><input type="checkbox" name="on" ${p.on ? 'checked' : ''}><span>Notifications from I Commit!<small>They arrive even when the app is closed. Open it at least once a week to keep them coming.</small></span></label>
-      ${p.on && notifyAllowed === false ? `<p class="small pad err">Notifications are switched off for I Commit! in your ${name}’s settings. Allow them there, then come back.</p>` : ''}
+      ${p.on && notifyAllowed === false ? `<p class="small pad err">Notifications are switched off for I Commit! in your ${name}’s settings. Allow them there, then come back.</p>${name === 'iPhone' ? SETTINGS_LINK : ''}` : ''}
       ${p.on ? `${reminderChoices(p)}
       <div class="btn-row"><button class="btn" type="button" data-act="device-test">Send a test</button></div>` : ''}
     </form>`;
