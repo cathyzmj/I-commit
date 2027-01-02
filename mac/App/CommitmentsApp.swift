@@ -28,7 +28,7 @@ struct CommitmentsApp: App {
                 Button("Academics") { web.go("academics") }.keyboardShortcut("4")
                 Button("Applications") { web.go("apps") }.keyboardShortcut("5")
                 Button("Projects") { web.go("gallery") }.keyboardShortcut("6")
-                Button("Our Tree") { web.go("buddy") }.keyboardShortcut("7")
+                Button("Grow a tree") { web.go("buddy") }.keyboardShortcut("7")
                 Divider()
                 Button("Reload") { web.reload() }.keyboardShortcut("r")
             }

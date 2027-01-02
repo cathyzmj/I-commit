@@ -148,6 +148,7 @@ function defaultState() {
     apps: { items: [], fetchedAt: null, error: null, setup: false },
     myApps: [], // applications you typed in or imported
     trees: [], tests: [], notes: [], buddy: null, testRoutine: null, account: null,
+    shopping: [], // the To buy whiteboard on Routine
   };
 }
 const fit7 = (a, fill) => (Array.isArray(a) ? a.slice(0, 7) : []).concat(Array(7).fill(fill)).slice(0, 7);
@@ -210,6 +211,8 @@ function migrate(s) {
   s.apps = { items: Array.isArray(ap.items) ? ap.items : [], fetchedAt: ap.fetchedAt || null, error: ap.error || null, setup: !!ap.setup, notOwner: !!ap.notOwner };
   const hadMyApps = Array.isArray(s.myApps);
   s.myApps = (hadMyApps ? s.myApps : []).filter((a) => a && a.id).map(normaliseMyApp);
+  const hadShopping = Array.isArray(s.shopping);
+  s.shopping = (hadShopping ? s.shopping : []).filter((x) => x && x.id).map(normaliseBuy);
   const sy = obj(s.sync);
   s.sync = {
     ...freshSync(),
@@ -218,8 +221,8 @@ function migrate(s) {
     lastSync: sy.lastSync || null, lastError: sy.lastError || null,
   };
   if (!s.sync.enabled) s.sync = freshSync();
-  // An older version skipped records it didn't know, so read everything once more to get your applications.
-  else if (sy.refetch || (!hadMyApps && s.sync.version > 0)) s.sync.refetch = true;
+  // An older version skipped records it didn't know, so read everything once more to get your applications and shopping.
+  else if (sy.refetch || ((!hadMyApps || !hadShopping) && s.sync.version > 0)) s.sync.refetch = true;
   // knowledge trees and test results are no longer shown; keep what was saved, as it was
   s.trees = Array.isArray(s.trees) ? s.trees : [];
   s.tests = Array.isArray(s.tests) ? s.tests : [];
@@ -741,7 +744,7 @@ function addGuestWork(g) {
       else if (to !== id) there.ticks = there.ticks.map((t, i) => t || it.ticks[i]);
     }
   }
-  for (const k of ['notes', 'trees', 'tests', 'myApps']) { const ids = new Set(state[k].map((x) => x.id)); state[k].push(...g[k].filter((x) => !ids.has(x.id))); }
+  for (const k of ['notes', 'trees', 'tests', 'myApps', 'shopping']) { const ids = new Set(state[k].map((x) => x.id)); state[k].push(...g[k].filter((x) => !ids.has(x.id))); }
   const urls = new Set(state.calendars.feeds.map((f) => f.url));
   state.calendars.feeds.push(...g.calendars.feeds.filter((f) => !urls.has(f.url)));
 }
@@ -749,7 +752,7 @@ function welcomeHtml() {
   return `<section class="card signin-card welcome" data-section="Welcome">
       <img src="icons/icon-192.png" alt="" width="72" height="72">
       <h2>Welcome to I Commit!</h2>
-      <p class="small muted">Sign in to keep your routines, ticks and Our Tree, the same on your iPhone, Mac and any browser.</p>
+      <p class="small muted">Sign in to keep your routines, ticks and tree, the same on your iPhone, Mac and any browser.</p>
       ${signInButtonsHtml()}
       <button class="btn full guest-btn" data-act="guest-start">Continue as guest</button>
       <p class="help">As a guest you can try it out, but nothing is kept: it starts fresh the next time you open the app. Sign in before you close it to keep what you made.</p>
@@ -780,6 +783,7 @@ function weekLabel(key) {
 function weekTabHtml() {
   const w = getWeek(viewKey);
   const isCurrent = viewKey === currentWeekKey();
+  const toBuy = buyItems().filter((x) => !x.done).length;
   const header = `
     <header class="top">
       ${topBar({
@@ -789,7 +793,7 @@ function weekTabHtml() {
         titleAct: `data-act="thisweek" ${isCurrent ? 'disabled' : ''}`,
         right: '<button class="icon-btn" data-act="next" aria-label="Next week">›</button>' + menuBtn,
       })}
-      <div class="plan-links"><a href="#/commitments">Edit routines and tasks</a></div>
+      <div class="plan-links"><a href="#/commitments">Edit routines and tasks</a><button data-jump="buy">To buy${toBuy ? ` · ${toBuy}` : ''} ↓</button></div>
       ${w ? statsHtml(weekStats(w, { routine: true }), { showPace: isCurrent }) : ''}
     </header>`;
   const hasRecurring = w && Object.values(w.items).some((it) => it.freq !== 'once');
@@ -798,7 +802,7 @@ function weekTabHtml() {
       <p>No record of routines for this week.</p>
       <button class="btn primary" data-act="start-week">Fill it in with current commitments</button>
     </section>` : '';
-  if (!w) return header + startCard;
+  if (!w) return header + startCard + buyBoardHtml();
 
   let grid = '';
   for (const [section, entries] of groupBySection(itemsOf(w, 'daily'))) {
@@ -836,7 +840,77 @@ function weekTabHtml() {
     (pgrid ? `<section class="card daily">
       <div class="card-head"><h2>Periodic</h2><span class="hint">Tick the day you did it</span></div>
       ${dayHeadHtml(viewKey)}${pgrid}
-    </section>` : '');
+    </section>` : '') + buyBoardHtml();
+}
+
+// ---------- To buy ----------
+// A shopping whiteboard on Routine. It isn't tied to a week: things stay until you clear them. Everything is one
+// list, state.shopping, of sections { id, kind: 'section', name, order } and items { id, kind: 'item', name, sec,
+// done, order }; an item whose section is gone (or was never set) shows under "No section".
+let buyEditing = null; // the item or section being changed
+function normaliseBuy(x) {
+  const base = { id: String(x.id || uid()), name: String(x.name || '').slice(0, 80), order: num(x.order) };
+  return x.kind === 'section' ? { ...base, kind: 'section' } : { ...base, kind: 'item', sec: String(x.sec || ''), done: !!x.done };
+}
+const buyOrder = () => state.shopping.reduce((m, x) => Math.max(m, x.order), 0) + 1;
+const buySections = () => state.shopping.filter((x) => x.kind === 'section').sort((a, b) => a.order - b.order);
+const buyItems = () => state.shopping.filter((x) => x.kind === 'item');
+const buySecOf = (x) => (state.shopping.some((s) => s.kind === 'section' && s.id === x.sec) ? x.sec : '');
+// One thing per line, with any bullets, numbers or tick boxes from a pasted list taken off.
+const buyLines = (text) => String(text).split(/\r?\n/).map((l) => l.replace(/^\s*(?:[*•·–-]|\d+[.)])\s+/, '').replace(/^\[[ x]?\]\s*/i, '').trim().slice(0, 80)).filter(Boolean);
+function buyBoardHtml() {
+  const secs = buySections(), items = buyItems(), left = items.filter((x) => !x.done).length;
+  const itemHtml = (x) => (buyEditing === x.id ? `<li><form class="bb-edit" data-form="buy-edit" data-id="${x.id}">
+      <input name="text" maxlength="80" value="${escapeHtml(x.name)}" aria-label="Name">
+      ${secs.length ? `<select name="sec" aria-label="Section"><option value="">No section</option>${secs.map((s) => `<option value="${s.id}" ${buySecOf(x) === s.id ? 'selected' : ''}>${escapeHtml(s.name)}</option>`).join('')}</select>` : ''}
+      <div class="bb-btns"><button class="mini-btn" type="submit">Save</button><button class="mini-btn" type="button" data-act="buy-remove" data-id="${x.id}">Remove</button></div></form></li>`
+    : `<li class="${x.done ? 'done' : ''}"><button class="wbox" data-act="buy-tick" data-id="${x.id}" aria-pressed="${x.done}" aria-label="${escapeHtml(x.name)} bought">${x.done ? CHECK : ''}</button>
+      <button class="bb-text" data-act="buy-edit" data-id="${x.id}" aria-label="Change ${escapeHtml(x.name)}">${escapeHtml(x.name)}</button></li>`);
+  const column = (id, name) => {
+    const list = items.filter((x) => buySecOf(x) === id).sort((a, b) => a.done - b.done || a.order - b.order);
+    if (!id && secs.length && !list.length) return '';
+    const head = buyEditing === id && id ? `<form class="bb-edit" data-form="buy-edit" data-id="${id}"><input name="text" maxlength="80" value="${escapeHtml(name)}" aria-label="Section name">
+        <div class="bb-btns"><button class="mini-btn" type="submit">Save</button><button class="mini-btn" type="button" data-act="buy-remove" data-id="${id}">Remove section</button></div></form>`
+      : id ? `<h3><button class="bb-name" data-act="buy-edit" data-id="${id}" aria-label="Change the section ${escapeHtml(name)}">${escapeHtml(name)}</button></h3>` : secs.length ? '<h3>No section</h3>' : '';
+    return `<div class="bb-sec">${head}<ul>${list.map(itemHtml).join('')}</ul>
+      <form data-form="buy-add" data-sec="${id}" autocomplete="off"><input name="text" maxlength="80" placeholder="Write something, press Enter" aria-label="Add to ${escapeHtml(name || 'the list')}" enterkeyhint="enter"></form></div>`;
+  };
+  return `<section class="card bboard" id="buy" data-section="To buy">
+    <div class="card-head"><h2>To buy</h2><span class="hint">${items.length ? (left ? `${left} left` : 'All bought') : 'You can paste a whole list'}</span></div>
+    <div class="bb">${column('', '')}${secs.map((s) => column(s.id, s.name)).join('')}</div>
+    <div class="bb-foot"><form data-form="buy-section" autocomplete="off"><input name="text" maxlength="80" placeholder="New section, e.g. Fridge" aria-label="New section"><button class="mini-btn" type="submit">Add section</button></form>
+      ${left < items.length ? '<button class="mini-btn" data-act="buy-clear">Clear ticked</button>' : ''}</div>
+  </section>`;
+}
+const buyFocus = (sec) => { const box = $app.querySelector(`form[data-form="buy-add"][data-sec="${sec}"] input`); if (box) box.focus(); };
+function buyAdd(sec, text) {
+  const lines = buyLines(text);
+  if (!lines.length) return;
+  for (const name of lines) {
+    const old = buyItems().find((x) => buySecOf(x) === sec && x.name.toLowerCase() === name.toLowerCase());
+    if (old) Object.assign(old, { done: false, order: buyOrder() }); // on the board already: needed again
+    else state.shopping.push(normaliseBuy({ kind: 'item', name, sec, order: buyOrder() }));
+  }
+  save(); render(); buyFocus(sec);
+}
+function buyAddSection(form) {
+  const name = String(new FormData(form).get('text') || '').trim();
+  if (!name) return;
+  const s = normaliseBuy({ kind: 'section', name, order: buyOrder() });
+  state.shopping.push(s);
+  save(); render(); buyFocus(s.id);
+}
+function buySaveEdit(form) {
+  const x = state.shopping.find((i) => i.id === form.dataset.id), f = new FormData(form), name = String(f.get('text') || '').trim();
+  buyEditing = null;
+  if (x && name) { x.name = name.slice(0, 80); if (f.has('sec')) x.sec = String(f.get('sec')); save(); }
+  render();
+}
+function buyDrop(gone, msg) { // nothing asks "are you sure": the message offers Undo
+  const before = snapState();
+  state.shopping = state.shopping.filter((x) => !gone(x));
+  buyEditing = null;
+  save(); render(); offerUndo(msg, before);
 }
 
 // ---------- Calendar tab ----------
@@ -1669,6 +1743,8 @@ async function sbSignOut({ deleted = false, email = '' } = {}) {
   projects = null; projectsError = null; projBoards.clear(); acadReset();
   puzLeaving = false;
 }
+// Trees planted before the page was renamed carry its old name unless someone chose their own.
+const treeName = (n) => (/^our tree$/i.test(String(n || '').trim()) ? 'Grow a tree' : n);
 const sbErr = (error) => (error && error.message ? error.message.replace(/^.*?exception:\s*/i, '') : 'Something went wrong.');
 
 // ---------- Notifications from your buddy (iPhone app; supabase/push.sql, server/push.mjs) ----------
@@ -1716,7 +1792,7 @@ async function refreshBuddy() {
     refreshCalSheet();
     myInvites = (inv.data || []).map((x) => {
       const by = senders.find((s) => s.pact_id === x.pact_id), from = x.from_names || [];
-      return { pactId: x.pact_id, name: x.pact_name, from, byId: by && by.invited_by, byName: (by && by.profiles && by.profiles.name) || from[0] };
+      return { pactId: x.pact_id, name: treeName(x.pact_name), from, byId: by && by.invited_by, byName: (by && by.profiles && by.profiles.name) || from[0] };
     });
     const pactId = mem.data[0] && mem.data[0].pact_id;
     if (!pactId) { buddyView = null; unsubscribeBuddy(); subscribeInvites(); }
@@ -1730,7 +1806,7 @@ async function refreshBuddy() {
       const err = pact.error || members.error || days.error || invites.error;
       if (err) throw err;
       buddyView = {
-        id: pactId, name: pact.data.name, invited: invites.data.map((i) => i.email),
+        id: pactId, name: treeName(pact.data.name), invited: invites.data.map((i) => i.email),
         ...('trips' in pact.data ? { trips: Array.isArray(pact.data.trips) ? pact.data.trips : [], notion: pact.data.notion_url || '' } : {}), // after supabase/travel.sql
         members: members.data.map((m) => ({
           id: m.user_id, me: m.user_id === sbUser.id, joined: m.joined_at ? isoDate(new Date(m.joined_at)) : '', name: (m.profiles && m.profiles.name) || 'Buddy', email: m.profiles && m.profiles.email,
@@ -1740,7 +1816,8 @@ async function refreshBuddy() {
       };
       await loadFive(buddyView);
       await loadPactTasks(buddyView);
-      subscribeBuddy(pactId, !!buddyView.tasks, !!buddyView.five);
+      await loadBoard(buddyView);
+      subscribeBuddy(pactId, !!buddyView.tasks, !!buddyView.five, !!buddyView.board);
     }
     buddyError = null;
     buddyKnown = true;
@@ -1756,8 +1833,8 @@ async function refreshBuddy() {
 // Live updates: a buddy's tick, someone joining or a new invite shows up straight away.
 let rtChannel = null, rtKey = null, refreshTimer = null;
 const refreshSoon = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshBuddy, 400); };
-function subscribeBuddy(pactId, withTasks, withFive) {
-  const key = `${pactId}${withTasks ? ':tasks' : ''}${withFive ? ':five' : ''}`;
+function subscribeBuddy(pactId, withTasks, withFive, withBoard) {
+  const key = `${pactId}${withTasks ? ':tasks' : ''}${withFive ? ':five' : ''}${withBoard ? ':board' : ''}`;
   if (rtKey === key || !sb) return;
   unsubscribeBuddy();
   rtKey = key;
@@ -1769,6 +1846,7 @@ function subscribeBuddy(pactId, withTasks, withFive) {
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'profiles' }, () => { sharedCache.clear(); refreshSoon(); })
     .on('postgres_changes', { event: '*', schema: 'public', table: 'calendar_links' }, () => { sharedCache.clear(); refreshSoon(); });
   if (withFive) rtChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'pact_five', filter: f }, refreshSoon);
+  if (withBoard) rtChannel.on('postgres_changes', { event: '*', schema: 'public', table: 'pact_messages', filter: f }, refreshSoon);
   if (withTasks) for (const table of ['pact_tasks', 'pact_task_ticks']) rtChannel.on('postgres_changes', { event: '*', schema: 'public', table, filter: f }, refreshSoon);
   rtChannel.subscribe();
 }
@@ -1995,14 +2073,55 @@ async function treeRemoveTask(id) {
   if (error) { toast(sbErr(error)); return; }
   await refreshBuddy();
 }
+// ---------- The whiteboard you share ----------
+// Where the island's cottage stood: messages to each other, kept until whoever wrote one wipes it off.
+// p.board stays null until supabase/board.sql has been run.
+let boardDraft = '', boardBusy = false; // what you've typed and not sent, kept while the page redraws
+async function loadBoard(p) {
+  p.board = null;
+  try {
+    const r = await sb.from('pact_messages').select('id, user_id, body, created_at').eq('pact_id', p.id).order('created_at', { ascending: false }).limit(60);
+    if (!r.error) p.board = r.data;
+  } catch { /* offline */ }
+}
+function boardHtml(p) {
+  if (!p.board) return '<p class="help">To leave each other messages, run <b>supabase/board.sql</b> once in Supabase.</p>';
+  const colors = ['sky', 'salmon', 'mint', 'lilac'], others = p.members.filter((m) => !m.me);
+  const when = (iso) => { const d = new Date(iso), day = isoDate(d); return day === todayISO() ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : fmtShort(day); };
+  const note = (x) => {
+    const mine = !!sbUser && x.user_id === sbUser.id, i = others.findIndex((m) => m.id === x.user_id);
+    return `<li class="c-${mine ? 'gold' : colors[Math.max(0, i) % colors.length]}"><p>${escapeHtml(x.body)}</p><small>${mine ? 'You' : escapeHtml(i < 0 ? 'Buddy' : others[i].name)} · ${when(x.created_at)}</small>
+      ${mine ? `<button data-act="board-wipe" data-id="${x.id}" aria-label="Wipe off: ${escapeHtml(x.body)}">×</button>` : ''}</li>`;
+  };
+  return `<div class="msgboard">${p.board.length ? `<ul>${p.board.map(note).join('')}</ul>` : '<p class="msg-empty">Nothing on the board yet. Leave the first message.</p>'}</div>
+    <form class="inline" data-form="board" autocomplete="off"><input name="body" maxlength="300" value="${escapeHtml(boardDraft)}" placeholder="${escapeHtml(others.length ? `Write to ${others.map((m) => m.name.split(' ')[0]).join(' & ')}` : 'Write a message')}" aria-label="Message for the whiteboard"><button class="mini-btn" type="submit">Post</button></form>`;
+}
+async function boardPost(form) {
+  const p = buddyView, body = String(new FormData(form).get('body') || '').trim().slice(0, 300);
+  if (!p || !p.board || !body || boardBusy) return;
+  boardBusy = true;
+  const { error } = await sb.from('pact_messages').insert({ pact_id: p.id, body });
+  boardBusy = false;
+  if (error) { toast(sbErr(error)); return; }
+  boardDraft = '';
+  document.activeElement.blur();
+  await refreshBuddy();
+}
+async function boardWipe(id) {
+  const p = buddyView, x = p && p.board && p.board.find((m) => m.id === id);
+  if (!x || !confirm('Wipe this message off the board for both of you?')) return;
+  const { error } = await sb.from('pact_messages').delete().eq('pact_id', p.id).eq('id', id);
+  if (error) { toast(sbErr(error)); return; }
+  await refreshBuddy();
+}
 // ---------- Five things ----------
-// A short log built into Our Tree: write five things, and that ticks "Five things" for the day. The calendar
+// A short log built into Grow a tree: write five things, and that ticks "Five things" for the day. The calendar
 // below it draws a fruit or flower in crayon for days everyone wrote, a sprout when only some did, and a
 // little tree on the day a tree finished growing. Needs supabase/five-things.sql.
 const isFiveName = (s) => /^five things$/i.test(String(s || '').trim());
 const isFiveTask = (t) => isFiveName(t.title);
-let fiveJump = false; // tapped Five things on This week: scroll to the card once Our Tree has drawn it
-// Five things is also a daily routine on This week. Writing them in Our Tree ticks it.
+let fiveJump = false; // tapped Five things on This week: scroll to the card once Grow a tree has drawn it
+// Five things is also a daily routine on This week. Writing them in Grow a tree ticks it.
 function tickFiveRoutine(day, create = true) {
   const c = state.commitments.find((x) => !x.archived && x.freq === 'daily' && isFiveName(x.name));
   const w = c && getWeek(weekOf(day), create), it = w && w.items[c.id], i = dayIndexOf(day);
@@ -2481,7 +2600,7 @@ async function shareText(text, url) {
 }
 const inviteMail = (email) => `mailto:${encodeURIComponent(email)}?${new URLSearchParams({
   subject: 'Join me on I Commit!',
-  body: `Hi! I've invited you (${email}) to our "${buddyView ? buddyView.name : 'Work Buddy'}" tree on I Commit!, so we can grow it by keeping each other on track.\n\n1. Open ${location.origin}\n2. Sign in with Google using this Gmail\n3. Go to Our Tree and tap Accept\n`,
+  body: `Hi! I've invited you (${email}) to our "${buddyView ? buddyView.name : 'Work Buddy'}" tree on I Commit!, so we can grow it by keeping each other on track.\n\n1. Open ${location.origin}\n2. Sign in with Google using this Gmail\n3. Go to Grow a tree and tap Accept\n`,
 }).toString().replace(/\+/g, '%20')}`;
 function invitesHtml(inPact) {
   const owner = reportsWaiting ? `<section class="card banner-card" data-section="Reports"><b>${reportsLine()}</b>
@@ -2585,7 +2704,7 @@ function gardenData() {
   const t = travelOf(p), fromN = t.shared ? notionTripsOf(p) : [], seen = new Set(fromN.map((x) => `${x.country}|${(x.place || '').toLowerCase()}`));
   const left = [...fromN, ...t.trips.filter((x) => !seen.has(`${x.country}|${(x.place || '').toLowerCase()}`))].filter((x) => !x.been).length;
   const travel = { key: 'travel', title: 'Travel island', sub: left ? `${left} place${left === 1 ? '' : 's'} to go` : 'Our world map', nav: 'Travel' };
-  if (!p) return { ...look, winter: islandWinter(), pets: island, stage: 4, wilt: false, fruit: '#d9483b', people: { me: false, buddy: null }, yard: [], who: '<b>Our Tree</b><small>Plant a seed together</small>', side: '', places: [travel], panels: { travel: '<h2>Travel island</h2><p>Your world map of places to go together.</p>' } };
+  if (!p) return { ...look, winter: islandWinter(), pets: island, stage: 4, wilt: false, fruit: '#d9483b', people: { me: false, buddy: null }, yard: [], who: '<b>Grow a tree</b><small>Plant a seed together</small>', side: '', places: [travel], panels: { travel: '<h2>Travel island</h2><p>Your world map of places to go together.</p>' } };
   const today = todayISO(), h = treeHistory(p), { cur, yard } = h, streak = pactStreak(p);
   const me = p.members.find((m) => m.me) || { days: {} }, buddy = p.members.find((m) => !m.me);
   const others = p.members.filter((m) => !m.me), name = buddy ? buddy.name : '';
@@ -2607,16 +2726,17 @@ function gardenData() {
     : `<div class="g3-row"><button class="chk ${me.days[today] ? 'on' : ''}" data-act="buddy-tick" aria-pressed="${!!me.days[today]}" aria-label="I did today’s tasks">${me.days[today] ? CHECK : ''}</button><span>I did today’s tasks</span></div>`;
   const trees = yard.slice().reverse().slice(0, 6).map((t) => `<div class="g3-row"><i class="g3-dot" style="background:${t.state === 'fruit' ? t.fruit.color : '#a8926a'}"></i><span>${t.state === 'fruit' ? `${t.fruit.name[0].toUpperCase()}${t.fruit.name.slice(1)} tree` : `Stopped at day ${t.good}`}</span><span class="g3-state">${fmtShort(t.ended)}</span></div>`).join('');
   const places = [
-    { key: 'tree', title: 'Our tree', sub: `Day ${cur.good} of ${TREE_DAYS}`, nav: 'Tree' },
-    { key: 'tasks', title: 'Cottage', sub: 'Today’s tasks', nav: 'Tasks' },
+    { key: 'tree', title: 'Grow a tree', sub: `Day ${cur.good} of ${TREE_DAYS}`, nav: 'Tree' },
+    { key: 'board', title: 'Whiteboard', sub: 'Messages to each other', nav: 'Board' },
     { key: 'yard', title: 'Orchard yard', sub: yard.length ? `${yard.length} tree${yard.length === 1 ? '' : 's'}` : 'Grown trees', nav: 'Yard' },
     ...(grown ? [{ key: 'box', title: 'A gift', sub: `From our tree: ${fruit}`, nav: 'Gift' }] : []), // a plane brings it when the tree is fully grown
     { key: 'mail', title: 'Mailbox', sub: buddy ? `Nudge ${name}` : 'Invite a buddy', nav: 'Mail' },
     travel,
   ];
   const panels = {
-    tree: `<h2>${cur.state === 'wilted' ? 'Wilting' : TREE_STAGES[cur.good]}</h2><p>${gardenSay(h)}</p><div class="g3-row"><span>Good days</span><span class="g3-state">${cur.good} of ${TREE_DAYS}</span></div>${others.map((m) => `<div class="g3-row"><span>${escapeHtml(m.name)}</span>${dot(!!m.days[today])}</div>`).join('')}`,
-    tasks: `<h2>Today’s tasks</h2><p>The tree grows when you${buddy ? ' both finish yours' : ' finish them all'}.</p>${rows}`,
+    tree: `<h2>${cur.state === 'wilted' ? 'Wilting' : TREE_STAGES[cur.good]}</h2><p>${gardenSay(h)}</p><div class="g3-row"><span>Good days</span><span class="g3-state">${cur.good} of ${TREE_DAYS}</span></div>${others.map((m) => `<div class="g3-row"><span>${escapeHtml(m.name)}</span>${dot(!!m.days[today])}</div>`).join('')}
+      <h2 class="g3-sub">Today’s tasks</h2>${rows}`,
+    board: `<h2>Whiteboard</h2>${boardHtml(p)}`,
     yard: `<h2>Orchard yard</h2><p>${yard.length ? 'Every tree you grow together is planted here.' : 'Your first grown tree will be planted here.'}</p>${trees}`,
     box: `<h2>A gift from our tree</h2><p>It’s a <b>${cur.fruit.name}</b>! A little plane brought it when your tree was fully grown.</p>`,
     travel: '<h2>Travel island</h2><p>Your world map of places to go together.</p>',
@@ -2703,25 +2823,25 @@ function buddyTabHtml() {
   const hero = () => (three ? '' : gardenScene('tree', ''));
   const wrap = (inner) => `${three ? slot : ''}<div class="garden">${inner}</div>`;
   if (!state.account) {
-    return wrap(head('Our tree') + hero() + `<section class="gd-card"><b>${signInLabel()} to plant a tree</b>
+    return wrap(head('Grow a tree') + hero() + `<section class="gd-card"><b>${signInLabel()} to plant a tree</b>
       <p class="small">Invite your buddy by their Gmail, or accept their invite. The tree belongs to your accounts, so it’s there on every device.</p>
       <div class="btn-row"><a class="btn primary" href="#/account">${signInLabel()}</a></div></section>`);
   }
   if (!sbUser) {
-    return wrap(head('Our tree') + hero() + `<section class="gd-card"><b>One more ${providerName()} sign-in</b>
+    return wrap(head('Grow a tree') + hero() + `<section class="gd-card"><b>One more ${providerName()} sign-in</b>
       <p class="small">Sign in with ${providerName()} once more on this device to see your tree.</p>
       <div class="btn-row"><button class="btn primary" data-act="google-signin">Continue with ${providerName()}</button></div>
       ${loginWait ? '<p class="small muted">Finish signing in in the Google window…</p>' : ''}
       ${sbLastError && !loginWait ? `<p class="small err">Last try didn’t work: ${escapeHtml(sbLastError)}</p>` : ''}</section>`);
   }
   if (!buddyView) {
-    return wrap(head('Our tree') + invitesHtml(false) + hero() + `
+    return wrap(head('Grow a tree') + invitesHtml(false) + hero() + `
       ${buddyError ? `<section class="gd-card"><p class="err">${escapeHtml(buddyError)}</p><button class="btn" data-act="buddy-refresh">Try again</button></section>` : ''}
       <form class="gd-card form" data-form="buddy-create" data-section="Plant a seed">
         <div class="card-head"><h2>Plant a seed together</h2></div>
         <p class="small muted">Pick a buddy. Each day you both finish your tasks, your tree grows: 7 good days take it from seed to fruit.</p>
         <label class="f">Your buddy’s Gmail<input name="email" type="email" inputmode="email" autocapitalize="off" autocorrect="off" placeholder="e.g. han@gmail.com"><span class="help">They see your invite when they open I Commit! signed in with that Gmail.</span></label>
-        <label class="f">Name your tree<input name="name" maxlength="60" value="Our tree"></label>
+        <label class="f">Name your tree<input name="name" maxlength="60" value="Grow a tree"></label>
         <button class="btn primary" type="submit">Plant and invite</button>
       </form>
       ${myBlocks.length ? `<section class="gd-card" data-section="Blocked">${blockedHtml()}</section>` : ''}`);
@@ -2743,6 +2863,7 @@ function buddyTabHtml() {
     <p class="gd-say ${cur.state}">${gardenSay(h)}${!others.length ? ` ${p.invited.length ? `Waiting for ${escapeHtml(p.invited.join(' & '))} to accept; until then your own days grow it.` : 'Invite your buddy below.'}` : ''}</p>
     ${fiveFormHtml(p, others)}
     ${gardenTasksHtml(p, me, others)}
+    <section class="gd-card" data-section="Whiteboard"><div class="card-head"><h2>Whiteboard</h2><span class="hint">Messages to each other</span></div>${boardHtml(p)}</section>
     ${fiveCalendarHtml(p, others, h)}
     ${gardenYardHtml(h.yard, three)}
     ${three ? islandHtml() : ''}
@@ -3479,7 +3600,7 @@ function widgetSnapshot() {
   };
 }
 
-// The iPhone's Our tree widget (mac/Widget/TreeWidget.swift). undefined: not loaded yet, so keep what it
+// The iPhone's Grow a tree widget (mac/Widget/TreeWidget.swift). undefined: not loaded yet, so keep what it
 // shows; null: signed out or no tree.
 function treeSnapshot() {
   if (!buddyKnown) return undefined;
@@ -3506,7 +3627,7 @@ function newSyncKey() {
 
 // ---------- Sync between devices ----------
 // The data is split into records: "c:<id>" commitments, "ws:<week>:<id>" week item details,
-// "wp:<week>:<id>" week item progress and "f:<id>" calendar feeds. Each local change is stamped
+// "wp:<week>:<id>" week item progress, "f:<id>" calendar feeds and "g:<id>" the To buy whiteboard. Each local change is stamped
 // with the time it was made; only changed records are sent, and the server keeps the newest
 // version of each (see server/sync.mjs). Splitting progress from details means that
 // renaming something on one device can't undo a tick made on the other.
@@ -3516,7 +3637,7 @@ const PROGRESS_FIELDS = ['ticks', 'counts', 'mins', 'count', 'done'];
 const FEED_FIELDS = ['id', 'name', 'url', 'section', 'decisions', 'skipped', 'ask', 'allSchedule', 'color'];
 // Calendar colours (the theme's light blue, salmon, gold and light green, plus a few more).
 const CAL_COLORS = ['#add8e6', '#fa8072', '#ffd700', '#90ee90', '#c7b8f5', '#f7a8c8', '#9fe3d6', '#c9c9c9'];
-const RECORD_ORDER = { c: 0, f: 1, ws: 2, wp: 3, t: 4, x: 5, b: 6, n: 7, a: 8 };
+const RECORD_ORDER = { c: 0, f: 1, ws: 2, wp: 3, t: 4, x: 5, b: 6, n: 7, a: 8, g: 9 };
 let recordHashes = null; // record key -> JSON of the record as last stamped or received
 let syncTimer = null;
 let syncInFlight = null;
@@ -3555,6 +3676,7 @@ function recordPayloads() {
   for (const x of state.tests) out.set(`x:${x.id}`, x);
   for (const n of state.notes) out.set(`n:${n.id}`, n);
   for (const a of state.myApps) out.set(`a:${a.id}`, a);
+  for (const g of state.shopping) out.set(`g:${g.id}`, g);
   if (state.buddy) out.set('b:pact', state.buddy);
   return out;
 }
@@ -3566,6 +3688,7 @@ function payloadFor(k) {
   if (type === 'x') return state.tests.find((x) => x.id === a);
   if (type === 'n') return state.notes.find((x) => x.id === a);
   if (type === 'a') return state.myApps.find((x) => x.id === a);
+  if (type === 'g') return state.shopping.find((x) => x.id === a);
   if (type === 'b') return state.buddy || undefined;
   const it = state.weeks[a] && state.weeks[a].items[b];
   if (!it) return undefined;
@@ -3617,9 +3740,9 @@ function applyRecord(k, p) {
     const c = normaliseCommitment(p);
     const i = state.commitments.findIndex((x) => x.id === c.id);
     if (i >= 0) state.commitments[i] = c; else state.commitments.push(c);
-  } else if (type === 't' || type === 'x' || type === 'n' || type === 'a') {
-    const list = type === 't' ? state.trees : type === 'x' ? state.tests : type === 'a' ? state.myApps : state.notes;
-    const v = type === 'n' ? normaliseNote(p) : type === 'a' ? normaliseMyApp(p) : p; // tree and test records are only kept
+  } else if (type === 't' || type === 'x' || type === 'n' || type === 'a' || type === 'g') {
+    const list = type === 't' ? state.trees : type === 'x' ? state.tests : type === 'a' ? state.myApps : type === 'g' ? state.shopping : state.notes;
+    const v = type === 'n' ? normaliseNote(p) : type === 'a' ? normaliseMyApp(p) : type === 'g' ? normaliseBuy(p) : p; // tree and test records are only kept
     const i = list.findIndex((x) => x.id === v.id);
     if (i >= 0) list[i] = v; else list.push(v);
   } else if (type === 'b') {
@@ -3648,6 +3771,7 @@ function removeRecord(k) {
   else if (type === 'x') state.tests = state.tests.filter((x) => x.id !== a);
   else if (type === 'n') state.notes = state.notes.filter((x) => x.id !== a);
   else if (type === 'a') state.myApps = state.myApps.filter((x) => x.id !== a);
+  else if (type === 'g') state.shopping = state.shopping.filter((x) => x.id !== a);
   else if (type === 'b') state.buddy = null;
   else if (state.weeks[a]) delete state.weeks[a].items[b];
 }
@@ -3773,13 +3897,13 @@ async function joinSync(form) {
 }
 // Replaces this device's data with the synced data behind `key` (from the sync form or a passkey sign-in).
 async function joinWithKey(key, { done = 'Synced with your other device', ask = true } = {}) {
-  const hasProgress = Object.values(state.weeks).some((w) => Object.values(w.items).some(hasData)) || state.notes.length || state.tests.length || state.trees.length || state.myApps.length;
+  const hasProgress = Object.values(state.weeks).some((w) => Object.values(w.items).some(hasData)) || state.notes.length || state.tests.length || state.trees.length || state.myApps.length || state.shopping.length;
   if (ask && hasProgress && !confirm('Replace everything on this device with your synced data?')) return;
   const before = JSON.parse(JSON.stringify(state));
   state.commitments = [];
   state.weeks = {};
   state.calendars.feeds = [];
-  state.trees = []; state.tests = []; state.notes = []; state.myApps = []; state.buddy = null; buddyView = null;
+  state.trees = []; state.tests = []; state.notes = []; state.myApps = []; state.shopping = []; state.buddy = null; buddyView = null;
   state.apps = { items: [], fetchedAt: null, error: null, setup: false };
   appsAskedAt = 0;
   state.sync = { ...freshSync(), enabled: true, key };
@@ -4064,7 +4188,7 @@ function accountPageHtml() {
   return head + `
     <section class="card signin-card" data-section="Sign in">
       <h2>Sign in to I Commit!</h2>
-      <p class="small muted">Keep your routines, notes and Our Tree in your account, the same on your iPhone, Mac and any browser.</p>
+      <p class="small muted">Keep your routines, notes and tree in your account, the same on your iPhone, Mac and any browser.</p>
       ${signInButtonsHtml()}
       ${isGuest() ? '<p class="help">What you made as a guest is kept when you sign in.</p>' : state.sync.enabled ? '<p class="help">This device\'s data will be kept and saved to your account.</p>' : ''}
     </section>${LEGAL_LINKS}`;
@@ -5823,9 +5947,9 @@ function planDayHtml(wk, w, i) {
   for (const [id, it] of routine) {
     const ok = dayDone(it, i);
     total++; if (ok) done++;
-    if (it.freq === 'daily' && isFiveName(it.name)) { // the box ticks it in one tap; the rest of the row goes to Our Tree
+    if (it.freq === 'daily' && isFiveName(it.name)) { // the box ticks it in one tap; the rest of the row goes to Grow a tree
       rows.push(`<li class="wb five-row ${ok ? 'done' : ''}"><button class="wbox" data-cell="${wk}:${id}:${i}" aria-pressed="${ok}" aria-label="Five things ${ok ? 'done' : 'not done'}">${ok ? CHECK : ''}</button>
-        <button class="wname" data-act="five-open" data-day="${d}">${escapeHtml(it.name)}</button><button class="wgo" data-act="five-open" data-day="${d}" aria-label="Write your five things in Our Tree">Our tree ›</button></li>`);
+        <button class="wname" data-act="five-open" data-day="${d}">${escapeHtml(it.name)}</button><button class="wgo" data-act="five-open" data-day="${d}" aria-label="Write your five things in Grow a tree">Grow a tree ›</button></li>`);
       continue;
     }
     const prog = it.kind === 'counter' ? `${round2(it.counts[i])}/${round2(it.target)}${it.unit ? ` ${it.unit}` : ''}` : it.freq === 'periodic' ? `every ${everyLabel(it.everyDays || 7)}` : '';
@@ -6221,7 +6345,7 @@ const HOME_AREAS = [
   { key: 'academics', name: 'Academics', href: '#/academics', tabs: ['academics'], color: 'blue' },
   { key: 'apps', name: 'Career', href: '#/apps', tabs: ['apps'], color: 'amber' },
   { key: 'gallery', name: 'Projects', href: '#/gallery', tabs: ['gallery'], color: 'purple' },
-  { key: 'buddy', name: 'Our Tree', href: '#/buddy', tabs: ['buddy'], color: 'green' },
+  { key: 'buddy', name: 'Grow a tree', href: '#/buddy', tabs: ['buddy'], color: 'green' },
 ];
 const CENTRE_TABS = ['plan', 'cal'];
 // What each slice says, and how full it is (null = no fill, just the slice).
@@ -7478,6 +7602,11 @@ document.addEventListener('click', (e) => {
     case 'unblock': unblockPerson(btn.dataset.uid, btn.dataset.name); break;
     case 'tree-tick': if (buddyView) treeTick(btn.dataset.id, !myTicks(buddyView).has(btn.dataset.id)); break;
     case 'tree-task-del': treeRemoveTask(btn.dataset.id); break;
+    case 'board-wipe': boardWipe(btn.dataset.id); break;
+    case 'buy-tick': { const x = state.shopping.find((i) => i.id === btn.dataset.id); if (x) { x.done = !x.done; save(); render(); buzz(); } break; }
+    case 'buy-edit': { buyEditing = btn.dataset.id; render(); const box = $app.querySelector('form[data-form="buy-edit"] input'); if (box) box.focus(); break; }
+    case 'buy-remove': { const id = btn.dataset.id, x = state.shopping.find((i) => i.id === id); if (x) buyDrop((i) => i.id === id, x.kind === 'section' ? `Removed the section “${x.name}”` : `Removed “${x.name}”`); break; }
+    case 'buy-clear': buyDrop((i) => i.done, 'Cleared what you’ve bought'); break;
     case 'five-go': if (fiveSel) { fiveSel = null; render(); } goToFive(); break;
     case 'five-open': openFive(btn.dataset.day); break;
     case 'isl-season': setIsland('season', btn.dataset.v); break;
@@ -7714,6 +7843,7 @@ document.addEventListener('input', (e) => {
   if (fiveForm && buddyView) { fiveDraft = { key: `${buddyView.id}:${fiveDay()}`, things: [...fiveForm.querySelectorAll('input')].map((i) => i.value) }; return; }
   const catchForm = e.target.closest('form[data-form="five-catch"]');
   if (catchForm && buddyView) { catchDraft = { key: `${buddyView.id}:${catchForm.dataset.day}`, things: [...catchForm.querySelectorAll('input')].map((i) => i.value) }; return; }
+  if (e.target.closest('form[data-form="board"]')) { boardDraft = e.target.value; return; }
   if (e.target.name === 'customColor') { pickCustomColor(e.target); return; }
   if ((e.target.name === 'starts' || e.target.name === 'ends') && e.target.form && e.target.form.dataset.form === 'project') {
     document.getElementById('projLength').textContent = projLengthLabel(e.target.form.starts.value, e.target.form.ends.value);
@@ -7778,6 +7908,10 @@ document.addEventListener('submit', (e) => {
   else if (form === 'myapp') saveMyApp(e.target);
   else if (form === 'buddy-create') createPact(e.target);
   else if (form === 'tree-task') treeAddTask(e.target);
+  else if (form === 'board') boardPost(e.target);
+  else if (form === 'buy-add') buyAdd(e.target.dataset.sec, new FormData(e.target).get('text'));
+  else if (form === 'buy-section') buyAddSection(e.target);
+  else if (form === 'buy-edit') buySaveEdit(e.target);
   else if (form === 'five') saveFive(e.target);
   else if (form === 'five-catch') saveFiveCatch(e.target);
   else if (form === 'focus-free') startFreeFocus(e.target, e.submitter);
@@ -7809,6 +7943,8 @@ document.addEventListener('submit', (e) => {
 // ⌘V with a picture on the clipboard, anywhere on the project edit page, sets the logo
 // (pasting text into a field still works as normal).
 document.addEventListener('paste', (e) => {
+  const buyForm = e.target.closest && e.target.closest('form[data-form="buy-add"]'), list = buyForm && e.clipboardData && e.clipboardData.getData('text/plain');
+  if (list && /\n/.test(list.trim())) { e.preventDefault(); buyAdd(buyForm.dataset.sec, list); return; } // a whole list: one thing per line
   if (route.page !== 'project-edit' || !e.clipboardData) return;
   const item = [...e.clipboardData.items].find((i) => i.kind === 'file' && i.type.startsWith('image/'));
   if (!item) return;

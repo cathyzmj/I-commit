@@ -1,4 +1,4 @@
-// Crayon doodles for Our Tree's calendar: the tree at each stage, and every fruit it can grow, in one waxy colour.
+// Crayon doodles for the Grow a tree calendar: the tree at each stage, and every fruit it can grow, in one waxy colour.
 (() => {
   function seeded(text) {
     let h = 2166136261;

@@ -1,4 +1,4 @@
-// Tests what the iPhone's Our tree widget is told: nothing until the tree has loaded, then its day, state and streak.
+// Tests what the iPhone's Grow a tree widget is told: nothing until the tree has loaded, then its day, state and streak.
 import fs from 'node:fs'; import vm from 'node:vm'; import assert from 'node:assert';
 const s = fs.readFileSync(new URL('../app.js', import.meta.url), 'utf8');
 const cut = (a, b) => { const i = s.indexOf(a), j = s.indexOf(b, i); assert.ok(i >= 0 && j > i, `${a} not found`); return s.slice(i, j); };

@@ -1374,7 +1374,7 @@ details.wstudy-c > summary small { white-space: nowrap; }
 input[type="time"], input[type="date"] { box-sizing: border-box; min-width: 0; max-width: 100%; }
 @supports (-webkit-touch-callout: none) { input[type="time"], input[type="date"] { -webkit-appearance: none; appearance: none; width: 100%; min-height: 44px; } }
 
-/* ---- Five things and its crayon calendar (Our Tree) ---- */
+/* ---- Five things and its crayon calendar (Grow a tree) ---- */
 .garden { --crayon: #4c7a39; }
 .garden .hand { font-family: "Bradley Hand", "Chalkboard SE", "Segoe Print", "Comic Sans MS", cursive; font-weight: 700; }
 .gd-card h2.hand { font-size: 20px; }
@@ -1435,7 +1435,7 @@ input[type="time"], input[type="date"] { box-sizing: border-box; min-width: 0; m
 /* The top of a page doesn't stretch past its edge (that showed a blank band on iPhone). */
 html { overscroll-behavior-y: none; }
 
-/* Each area tints the page in its own colour, like Our Tree's green. This week keeps the mixed wash. */
+/* Each area tints the page in its own colour, like Grow a tree's green. This week keeps the mixed wash. */
 body[data-area="routine"] { background: #fcf5f7; }
 body[data-area="routine"]::before { background: radial-gradient(130vmax 70vmax at 50% 32vh, #f6e2e8 0%, #f0d6de 55%, rgba(236, 205, 214, 0) 100%), linear-gradient(#ecd0d9, #f7e8ed 90vh, #fcf5f7 150vh); }
 body[data-area="gallery"] { background: #f7f6fc; }
@@ -1509,17 +1509,17 @@ body.night .wgo { background: rgba(159, 216, 166, .18); color: #b9e4bf; }
 .pzcard p { margin: 0 4px 10px; }
 .pzcard .btn { display: block; text-align: center; text-decoration: none; }
 
-/* Our Tree: island settings */
+/* Grow a tree: island settings */
 .island .isl-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 6px 4px; }
 .island .isl-row > span { font-weight: 650; }
 .island .isl-row > div { display: flex; gap: 6px; flex-wrap: wrap; }
 .island .mini-btn.on { background: #7f9a65; color: #fff; }
 .island .help { margin: 4px 4px 0; }
 
-/* Our tree: "Get Sam's nudges on this phone" (iPhone app, before notifications are allowed) */
+/* Grow a tree: "Get Sam's nudges on this phone" (iPhone app, before notifications are allowed) */
 .btn.push-allow { margin-top: 8px; background: rgba(255, 255, 255, .55); color: var(--ink); box-shadow: none; border: 1px dashed rgba(47, 107, 74, .35); }
 
-/* Our tree island (Dec 2026): icon-only bubbles and dock; on a big screen the island is ~75% of the window, centred */
+/* Grow a tree island (Dec 2026): icon-only bubbles and dock; on a big screen the island is ~75% of the window, centred */
 .g3-tag { padding: 6px; gap: 0; border-radius: 17px; }
 .g3-tag i { width: 38px; height: 38px; border-radius: 13px; }
 .g3-tag svg { width: 21px; height: 21px; }
@@ -1612,7 +1612,7 @@ body.night .btn, body.night .mini-btn { background: rgba(255, 255, 255, .08); co
 body.night .gd-card .btn:not(.primary):not(.warn), body.night .gd-card .mini-btn:not(.on):not(.primary-mini) { background: rgba(46, 61, 47, .1); color: inherit; } /* the tree's cards stay cream */
 body.night .gd-card input, body.night .gd-card select, body.night .gd-card textarea { color: inherit; border-color: rgba(46, 61, 47, .18); }
 body.night .btn.primary, body.night .mini-btn.primary-mini, body.night .chip.on { background: var(--fill); color: #f2f7f3 !important; }
-/* Our Tree keeps its light cards at night, so what's on them keeps dark ink; the dark invite banner gets light ink. */
+/* Grow a tree keeps its light cards at night, so what's on them keeps dark ink; the dark invite banner gets light ink. */
 body.night .gd-card .btn:not(.primary):not(.warn), body.night .gd-card .mini-btn:not(.on), body.night .gd-card input:not([type="radio"]), body.night .gd-card select {
   background: rgba(46, 61, 47, .08); color: var(--ink-g); border-color: rgba(46, 61, 47, .16); }
 body.night .gd-card .five-lines input { background: transparent; }
@@ -1669,7 +1669,7 @@ html.splashing { overflow: hidden; }
 .five-catch .btn { background: #e8efdf; }
 body.night .five-catch .btn { background: rgba(255, 255, 255, .1); }
 
-/* Our Tree: the world map opened from the travel island, with a link to the couple's travel page in Notion */
+/* Grow a tree: the world map opened from the travel island, with a link to the couple's travel page in Notion */
   /* the world-map sheet, in the garden's cream card style */
   .sheet.wm, body.night .sheet.wm { background: #fffdf7; color: #2e3d2f; font-family: Calibri, ui-rounded, "SF Pro Rounded", Nunito, system-ui, sans-serif; max-width: 960px; max-height: 94vh; padding-top: 16px; }
   .wm-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
@@ -1723,11 +1723,53 @@ body.night .five-catch .btn { background: rgba(255, 255, 255, .1); }
   .wm-del { border: 0; background: none; font-size: 22px; line-height: 1; color: #a3ab9c; width: 34px; height: 34px; border-radius: 10px; cursor: pointer; }
   .wm-del:hover { background: #f3efe2; color: #c0503f; }
   .wm-empty { color: #8b9585; font-size: 13.5px; justify-content: center; }
-/* the Dreamy sky belongs to Our Tree only */
+/* the Dreamy sky belongs to Grow a tree only */
 body:not(.gardening) .g3-sky { display: none; }
 /* the map keeps its cream card look at night too */
 body.night .sheet.wm input, body.night .sheet.wm select { background: #fff; color: #2e3d2f; border-color: #e6dec9; }
 body.night .sheet.wm ::placeholder { color: #8b9585; }
+
+/* ---------- To buy (Routine): a whiteboard with sections and tick boxes ---------- */
+.plan-links > button { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--accent); cursor: pointer; }
+.bboard { scroll-margin-top: 12px; border: 6px solid #e4e8ec; border-radius: 18px; box-shadow: inset 0 2px 10px rgba(0, 0, 0, .06), 0 6px 24px rgba(31, 52, 80, .06);
+  background: linear-gradient(115deg, rgba(255, 255, 255, .85) 0%, rgba(255, 255, 255, .2) 38%, rgba(255, 255, 255, .55) 60%, rgba(255, 255, 255, .15) 100%),
+    radial-gradient(circle, rgba(27, 31, 29, .07) 1px, transparent 1.4px) 0 0 / 22px 22px, #f7f9fb; }
+.bb { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(230px, 100%), 1fr)); gap: 14px 28px; align-items: start; padding: 2px 4px; }
+.bb-sec { min-width: 0; }
+.bb-sec h3 { min-height: 34px; line-height: 34px; margin: 0 0 2px; font-size: 15px; font-weight: 750; color: #2d5b8a; border-bottom: 2px solid rgba(45, 91, 138, .3); }
+.bb-name { width: 100%; min-height: 34px; line-height: 1.25; vertical-align: top; border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.bb-sec ul { list-style: none; margin: 0; padding: 0; }
+.bb-sec li { display: flex; align-items: center; gap: 2px; }
+.bb-sec li .wbox { position: relative; }
+.bb-sec li .wbox::after { content: ''; position: absolute; inset: -11px -8px; } /* a finger-sized target round the small box */
+.bb-text { flex: 1; min-width: 0; min-height: 38px; border: 0; background: none; padding: 6px 8px; font: inherit; font-size: 15px; color: var(--ink); text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.bb-sec li.done .wbox { background: var(--fill); border-color: var(--accent); }
+.bb-sec li.done .bb-text { color: var(--muted); text-decoration: line-through; }
+.bboard form input, .bboard form select { box-sizing: border-box; width: 100%; min-width: 0; }
+.bb-sec > form[data-form="buy-add"] input { border: 0; border-bottom: 1.5px dashed rgba(45, 91, 138, .35); border-radius: 0; background: transparent; padding: 8px 2px; font-size: 15px; box-shadow: none; }
+.bb-sec > form[data-form="buy-add"] input:focus { outline: none; border-bottom: 2px solid #2d5b8a; }
+.bb-edit { flex: 1; min-width: 0; display: grid; gap: 6px; padding: 6px 0; }
+.bb-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.bb-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 14px 4px 2px; }
+.bb-foot form { display: flex; gap: 8px; flex: 1 1 240px; max-width: 380px; }
+.bb-foot .mini-btn { flex: none; }
+body.night .bboard { border-color: #3a4653; background: radial-gradient(circle, rgba(255, 255, 255, .06) 1px, transparent 1.4px) 0 0 / 22px 22px, #1e2731; }
+body.night .bb-sec h3 { color: #a9cdf2; border-color: rgba(169, 205, 242, .3); }
+body.night .bb-sec > form[data-form="buy-add"] input { background: transparent; border-color: rgba(169, 205, 242, .35); }
+
+/* ---------- Grow a tree: the whiteboard with messages to each other ---------- */
+.g3-panel .g3-sub { margin: 14px 0 0; font-size: 16px; }
+.msgboard { margin: 10px 0; border: 5px solid #d9c3a4; border-radius: 12px; padding: 12px; box-shadow: inset 0 2px 8px rgba(0, 0, 0, .07);
+  background: linear-gradient(115deg, rgba(255, 255, 255, .8), rgba(255, 255, 255, .1) 45%, rgba(255, 255, 255, .6)), #f6f9fa; }
+.msgboard ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; max-height: 420px; overflow: auto; }
+.g3-panel .msgboard ul { max-height: 240px; }
+.msgboard li { position: relative; padding: 10px 12px 8px; border-radius: 3px 3px 12px 3px; color: #2b2a26; box-shadow: 0 6px 12px -8px rgba(40, 30, 0, .4); }
+.msgboard li p, .g3-panel .msgboard li p { margin: 0 14px 6px 0; font-size: 14px; line-height: 1.35; color: inherit; overflow-wrap: anywhere; }
+.msgboard li small { font-size: 11.5px; color: #55534a; }
+.msgboard li button { position: absolute; top: 0; right: 0; width: 32px; height: 32px; border: 0; background: none; color: #55534a; font-size: 16px; cursor: pointer; }
+.msgboard .c-gold { background: #fff1a6; } .msgboard .c-sky { background: #d3ecf8; } .msgboard .c-salmon { background: #ffd5cc; } .msgboard .c-mint { background: #d5f5d1; } .msgboard .c-lilac { background: #e7ddfb; }
+.msgboard .msg-empty, .g3-panel .msgboard .msg-empty { margin: 14px 0; text-align: center; font-size: 13.5px; color: #5f6d5c; }
+.g3-panel form.inline input { min-width: 0; }
 
 /* ---------- Academics: "Set up your week" ---------- */
 .asetup { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }

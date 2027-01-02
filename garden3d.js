@@ -157,13 +157,17 @@ function flowers(m, x, z, col, seed) { if (SNOW) { m.blob([x, 0.02, z], 0.7, WHI
 function tuft(m, x, z, seed) { if (SNOW && seed.length % 3) return; const q = rng(seed); m.sway = 0.6; for (let i = 0; i < 4; i++) m.prism([x + (q() - 0.5) * 0.2, 0, z + (q() - 0.5) * 0.2], 0.05, 0, 0.18 + q() * 0.14, 3, '#7f9a55', { lean: [(q() - 0.5) * 0.12, (q() - 0.5) * 0.12] }); m.sway = 0; }
 function lamp(m, x, z) { m.prism([x, 0, z], 0.07, 0.06, 1.15, 6, '#3f463c'); m.box([x, 1.15, z], 0.3, 0.26, 0.3, '#ffe7a8'); m.prism([x, 1.41, z], 0.27, 0, 0.2, 4, '#3f463c', { spin: Math.PI / 4 }); }
 function bench(m, x, z, r) { m.at(x, 0, z, r); m.box([0, 0.32, 0], 1.3, 0.1, 0.42, '#b5835a'); m.box([0, 0.55, -0.2], 1.3, 0.3, 0.07, '#b5835a'); for (const a of [-0.55, 0.55]) m.box([a, 0, 0], 0.1, 0.32, 0.34, '#6f4d35'); m.end(); }
-function cottage(m, x, z, r) {
+// the whiteboard you leave each other messages on, under a little roof
+function whiteboard(m, x, z, r) {
   m.at(x, 0, z, r);
-  m.box([0, 0, 0], 3.3, 0.16, 2.7, '#cfc3a4'); m.box([0, 0.16, 0], 2.8, 1.6, 2.2, '#ece3ca'); m.roof([0, 1.76, 0], 3.3, 1.35, 2.85, SNOW ? WHITE : '#c97352', '#ece3ca');
-  m.box([0.75, 2.2, -0.45], 0.36, 1.0, 0.36, '#b98a6a', '#8f6a50');
-  m.box([0.2, 0.16, 1.11], 0.55, 1.02, 0.06, '#8a5c3d'); m.blob([0.36, 0.68, 1.17], 0.05, '#f3d27a', 'knob');
-  for (const a of [-0.8, 1.0]) { m.box([a, 0.78, 1.11], 0.55, 0.5, 0.05, '#f6f1df'); m.box([a, 0.82, 1.14], 0.45, 0.42, 0.03, '#9cc3c4'); m.box([a, 0.66, 1.2], 0.66, 0.13, 0.2, '#8a5c3d'); for (let i = 0; i < 4; i++) m.blob([a - 0.23 + i * 0.15, 0.85, 1.22], 0.07, ['#f09ab0', '#f6c453', '#b79be0'][i % 3], `wb${a}${i}`); }
-  m.box([-1.41, 0.7, 0], 0.05, 0.55, 0.6, '#9cc3c4'); m.box([0.2, 0, 1.5], 0.9, 0.1, 0.45, '#dcd0b2'); m.end();
+  for (const a of [-1.85, 1.85]) { m.box([a, 0, 0], 0.2, 3.2, 0.2, '#8a5c3d'); m.box([a, 0, 0], 0.32, 0.14, 1.1, '#6f4d35'); }
+  m.box([0, 0.8, 0], 3.6, 2.3, 0.14, '#b5835a'); m.box([0, 0.92, 0.06], 3.32, 2.06, 0.08, '#fbfcfb');
+  for (const [lx, ly, w, col] of [[-0.85, 2.62, 1.2, '#4f7fb0'], [-0.95, 2.4, 1.0, '#4f7fb0'], [-0.75, 2.18, 1.4, '#4f7fb0'], [0.75, 1.3, 1.2, '#c9523f'], [0.65, 1.1, 1.0, '#c9523f']]) m.box([lx, ly, 0.105], w, 0.06, 0.02, col); // writing
+  for (const [nx, ny, col] of [[0.45, 2.1, '#ffe27a'], [1.15, 2.2, '#a9d8f0'], [-1.1, 1.15, '#ffc7ba'], [-0.4, 1.25, '#c7efc1']]) { m.box([nx, ny, 0.12], 0.54, 0.54, 0.03, col); m.blob([nx, ny + 0.46, 0.15], 0.05, '#c9523f', `pin${nx}`); } // notes
+  m.box([0, 0.74, 0.2], 2.5, 0.07, 0.28, '#8a5c3d');
+  [['#4f7fb0', -0.6], ['#c9523f', -0.1], ['#6f8f55', 0.4]].forEach(([col, px]) => m.box([px, 0.81, 0.22], 0.36, 0.08, 0.08, col)); m.box([0.95, 0.81, 0.22], 0.34, 0.12, 0.16, '#5b6660'); // pens and a rubber
+  m.roof([0, 3.2, 0], 4.5, 0.6, 1.25, SNOW ? WHITE : '#c97352', '#ece3ca');
+  m.end();
 }
 function pond(m, x, z) {
   const water = SNOW ? '#d7ebf1' : '#a8d3cb'; // frozen in winter
@@ -222,7 +226,7 @@ function person(m, x, z, r, shirt, hair, done) {
   if (done) { m.blob([0, 1.85, 0], 0.17, '#7cc25a', 'ok', { jit: 0, sub: 1 }); }
   m.end();
 }
-const SPOT = { tree: [0, 0], cottage: [-6.6, -5.2], yard: [6.3, -5.6], box: [6.7, 2.4], mail: [3.3, 7.2], pond: [-6.6, 3.4] };
+const SPOT = { tree: [0, 0], board: [-6.6, -5.2], yard: [6.3, -5.6], box: [6.7, 2.4], mail: [3.3, 7.2], pond: [-6.6, 3.4] };
 const GIFT = [4.4, 7.65]; // where the delivered gift lands, beside the mailbox
 const BLOSSOM = ['#f4a9bd', '#fbdde4', '#f7c3cf']; // the tree's flowers; the gift's ribbon is tied in the same pink
 // Where people walk: the stone ring, the paths out to each place, and a few spots on the lawn.
@@ -235,7 +239,7 @@ const WALK = (() => {
   const nearest = (x, z) => ring.reduce((b, n) => (Math.hypot(nodes[n].x - x, nodes[n].z - z) < Math.hypot(nodes[b].x - x, nodes[b].z - z) ? n : b), ring[0]);
   const spoke = (from, to, t) => { const s0 = add(from[0], from[1]); link(s0, nearest(from[0], from[1]));
     const e = add(from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, 1); link(s0, e); return e; };
-  spoke([-3.1, -2.9], SPOT.cottage, 0.74); spoke([3, -3], SPOT.yard, 0.45);
+  spoke([-3.1, -2.9], SPOT.board, 0.74); spoke([3, -3], SPOT.yard, 0.45);
   spoke([1, 5.4], SPOT.mail, 0.72); spoke([-3.8, 1.9], SPOT.pond, 0.5);
   const f0 = add(0, 5.2), f1 = add(0, 7.4), f2 = add(0, 9.3, 1); link(f0, nearest(0, 4.2)); link(f0, f1); link(f1, f2);
   for (const [x, z] of [[-2.1, 4.75], [4.6, -0.7], [-4.9, -0.9], [2.6, -5.6]]) link(add(x, z, 1), nearest(x, z));
@@ -354,10 +358,10 @@ function buildScene({ yard = [], winter = false, season = 'default', bloom = 'cu
   stones(m, line([0, 4.7], [0, 11.4]), 'front');
   stones(m, line([0.75, 9.75], TRAVEL.land, 0.7).map(([x, z], i, a) => [x, z - Math.sin((i / a.length) * Math.PI) * 0.35]), 'to-travel'); // a branch off the front path to the floating stones
   travelIsland(m);
-  for (const [k, from] of [['cottage', [-3.1, -2.9]], ['yard', [3, -3]], ['mail', [1, 5.4]], ['pond', [-3.8, 1.9]]]) {
+  for (const [k, from] of [['board', [-3.1, -2.9]], ['yard', [3, -3]], ['mail', [1, 5.4]], ['pond', [-3.8, 1.9]]]) {
     const to = SPOT[k], t = k === 'pond' ? 0.68 : 0.78; stones(m, line(from, [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]), k);
   }
-  cottage(m, SPOT.cottage[0], SPOT.cottage[1], 0.7);
+  whiteboard(m, SPOT.board[0], SPOT.board[1], 0.7);
   pond(m, SPOT.pond[0], SPOT.pond[1]);
   // the orchard yard: a fence with a gap, and room for grown trees
   const [yx, yz] = SPOT.yard;
@@ -390,7 +394,7 @@ function buildScene({ yard = [], winter = false, season = 'default', bloom = 'cu
   const colours = ['#f6c453', '#f19db3', '#b79be0', '#f4f0de', '#ef7f6b'];
   [[-4.4, -6.9], [-1.6, -6], [2, -7.4], [-8.2, -2.8], [-4.6, 7.6], [-6.9, 6], [5.6, 6.2], [7.9, 6.2], [8.8, 2], [3.1, 11.2], [-9.4, 1.8], [-3.2, 9.6], [2.4, -5], [-5.7, 0.2]].forEach(([x, z], i) => flowers(m, x, z, colours[i % 5], `fl${i}`));
   for (const [x, z, s] of [[-5, -2.6, 1], [-8.6, -5.4, 1.2], [1.6, -6.4, 0.9], [-2, 7.2, 0.8], [4.8, 8.6, 1.1], [9.6, -2.6, 1], [-7.6, 0.6, 0.8], [6.1, 5.1, 0.7]]) bush(m, x, z, s);
-  for (let i = 0; i < 340; i++) { const a = q() * Math.PI * 2, d = Math.sqrt(q()) * R * 0.95, x = Math.cos(a) * d, z = Math.sin(a) * d; if (Math.abs(d - 4.2) > 0.55 && Math.hypot(x - SPOT.pond[0], z - SPOT.pond[1]) > 2.1 && Math.hypot(x - GIFT[0], z - GIFT[1]) > 0.6 && Math.hypot(x - SPOT.cottage[0], z - SPOT.cottage[1]) > 2.4) tuft(m, x, z, `t${i}`); }
+  for (let i = 0; i < 340; i++) { const a = q() * Math.PI * 2, d = Math.sqrt(q()) * R * 0.95, x = Math.cos(a) * d, z = Math.sin(a) * d; if (Math.abs(d - 4.2) > 0.55 && Math.hypot(x - SPOT.pond[0], z - SPOT.pond[1]) > 2.1 && Math.hypot(x - GIFT[0], z - GIFT[1]) > 0.6 && Math.hypot(x - SPOT.board[0], z - SPOT.board[1]) > 2.4) tuft(m, x, z, `t${i}`); }
   for (const [x, z, r] of [[-9, 3.8, 0.4], [3.6, -9, 0.5], [9.8, 3.8, 0.35], [-4.5, 5.4, 0.28]]) m.blob([x, r * 0.5, z], r, '#bdb49d', `rk${x}`, { sy: 0.7, jit: 0.3 });
   if (SNOW) snowman(m, -4.5, 7.1);
   // the raised bed the tree grows in
@@ -558,7 +562,6 @@ void main() {
     float rim = pow(1.0 - max(dot(n, normalize(uEye - vWorld)), 0.0), 3.0);
     col += mix(vec3(1.0, 0.96, 0.92), uCloudHi, uNight) * rim * 0.16;
     if (near(vCol, vec3(1.0, 0.906, 0.659))) col = mix(col, vec3(1.3, 1.12, 0.78), uNight); // lamps light up at night
-    if (near(vCol, vec3(0.612, 0.765, 0.769))) col = mix(col, vec3(1.15, 0.92, 0.6), uNight * 0.9); // and the cottage windows
     float under = 1.0 - smoothstep(-7.5, -0.9, vWorld.y); // the undersides soften into the sky and melt away at the tip
     col = mix(col, uFog * (0.88 + 0.12 * up), under * 0.6);
     a = smoothstep(-8.4, -4.2, vWorld.y);
@@ -734,7 +737,7 @@ function makeSky() {
 }
 const ICON = {
   tree: '<svg viewBox="0 0 24 24"><path d="M12 21v-6"/><path d="M12 3a5 5 0 0 0-4.6 7A3.8 3.8 0 0 0 9 17h6a3.8 3.8 0 0 0 1.6-7A5 5 0 0 0 12 3z"/></svg>',
-  tasks: '<svg viewBox="0 0 24 24"><path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="m9 15 2 2 4-4"/></svg>',
+  board: '<svg viewBox="0 0 24 24"><path d="M3 4h18v12H3z"/><path d="M7 8h7M7 12h4"/><path d="m8 16-2 5M16 16l2 5"/></svg>',
   yard: '<svg viewBox="0 0 24 24"><path d="M4 21V8l2-3 2 3v13M10 21V8l2-3 2 3v13M16 21V8l2-3 2 3v13M2 12h20M2 17h20"/></svg>',
   box: '<svg viewBox="0 0 24 24"><path d="M4 10h16v10H4zM3 7h18v3H3zM12 7v13"/><path d="M12 7C9 7 7.5 6 8 4.5S11 4 12 7c1-3 3.5-4 4-2.5S15 7 12 7z"/></svg>',
   mail: '<svg viewBox="0 0 24 24"><path d="M3 6h18v12H3z"/><path d="m3 7 9 7 9-7"/></svg>',
@@ -744,7 +747,7 @@ const LOGO = '<svg viewBox="0 0 32 32" width="28" height="28"><path d="M16 29V15
 const PLACES = {
   // yaw and pitch keep the big tree out of the way of what you're visiting
   tree: { at: [0, 6, 0], look: [0, 4.2, 0], dist: 27, yaw: 0.18, pitch: 0.5 },
-  tasks: { at: [SPOT.cottage[0], 3.9, SPOT.cottage[1]], look: [SPOT.cottage[0], 1, SPOT.cottage[1]], dist: 21, yaw: 0.35, pitch: 0.55 },
+  board: { at: [SPOT.board[0], 4.3, SPOT.board[1]], look: [SPOT.board[0] + 1.3, 1.5, SPOT.board[1] - 0.8], dist: 20, yaw: 0.55, pitch: 0.45 },
   yard: { at: [SPOT.yard[0] + 1.4, 2.4, SPOT.yard[1] + 0.6], look: [SPOT.yard[0], 0.6, SPOT.yard[1]], dist: 18, yaw: 0.65, pitch: 0.82 },
   box: { at: [GIFT[0], 1.25, GIFT[1]], look: [GIFT[0], 0.5, GIFT[1]], dist: 13, yaw: Math.atan2(GIFT[0], GIFT[1]) + 0.35, pitch: 0.5 }, // the delivered gift
   mail: { at: [SPOT.mail[0], 1.9, SPOT.mail[1]], look: [SPOT.mail[0], 0.8, SPOT.mail[1]], dist: 17, yaw: 0.15, pitch: 0.55 },
@@ -1186,7 +1189,7 @@ function attach(slot, data) {
   hero.start();
   return true;
 }
-// The tree by itself, for the iPhone's Our tree widget. It stands on the bottom edge and fills more of the picture
+// The tree by itself, for the iPhone's Grow a tree widget. It stands on the bottom edge and fills more of the picture
 // as it grows; a little one is seen from nearer, so it still reads when small.
 const STILL_DIST = [9, 10.5, 12.2, 13.8, 15.4, 17.4, 19.4, 20.6];
 function picture({ stage, wilt, fruit }) {

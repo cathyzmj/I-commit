@@ -9,6 +9,9 @@ browser, and as a native Mac app with a desktop widget.
   (e.g. 3 messages, 10 hours). Each has a page for notes, links and a Notion page.
 - **Today / Week / Calendar:** fast ticking (tap to tick, hold to log minutes), a Mon–Sun grid with
   % ticked and planned vs actual hours, and a day or week timeline.
+- **To buy:** a shopping whiteboard on Routine with tick boxes and your own sections; paste a whole list at once.
+- **Grow a tree:** a shared tree that grows when you and a buddy finish your day, with a whiteboard for
+  messages to each other (run `supabase/board.sql` once, after `supabase/safety.sql`).
 - **Calendar import:** paste any iCal (.ics) link (Google, Outlook, iCloud, school timetables).
   Repeating events become *schedule* (shown, not counted as to-dos); one-offs become *tasks*. Mark a
   calendar as "my timetable" to treat all its events as schedule.
