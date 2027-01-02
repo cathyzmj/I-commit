@@ -19,7 +19,7 @@ browser, and as a native Mac app with a desktop widget.
   by hand, or download the Notion template (`templates/notion-applications.csv`) and import your tracker
   as a CSV. The owner of the deployment can also read their Notion database live.
 - **Reminders:** the iPhone and Mac apps notify you before timed tasks and meetings, the day before
-  application deadlines, in the evening for routines not yet ticked, and with a morning briefing.
+  application deadlines, in the evening for tasks and routines not yet ticked, and with a morning briefing.
 - **Calendar link:** timed one-offs, project meetings and application dates as a private calendar link
   you add to Google Calendar (or Apple Calendar, Outlook). No Google permissions needed; Google reads
   the link every few hours.
