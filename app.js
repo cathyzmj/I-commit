@@ -771,6 +771,14 @@ function signInHintHtml() {
     <p class="small">Keep your data in your account, the same on your iPhone, Mac and any browser.</p>
     <div class="btn-row"><a class="btn primary" href="#/account">Sign in</a><button class="btn" data-act="signin-hide">Not now</button></div></section>`;
 }
+// In the iPhone app, offer task reminders until they're on or turned down. It sits under today, where This week opens.
+function remindHintHtml() {
+  if (isGuest() || !nativeBridge() || deviceName() !== 'iPhone' || deviceReminders().on) return '';
+  try { if (localStorage.getItem('remindHint') === 'off') return ''; } catch {}
+  return `<section class="card banner-card signin-hint"><b>Get reminders for your tasks</b>
+    <p class="small">Before anything with a start time, and in the evening for what’s not ticked yet.</p>
+    <div class="btn-row"><button class="btn primary" data-act="remind-on">Turn on</button><button class="btn" data-act="remind-hide">Not now</button></div></section>`;
+}
 // ---------- Week tab ----------
 function weekLabel(key) {
   const n = weeksBetween(currentWeekKey(), key);
@@ -1749,10 +1757,18 @@ const sbErr = (error) => (error && error.message ? error.message.replace(/^.*?ex
 
 // ---------- Notifications from your buddy (iPhone app; supabase/push.sql, server/push.mjs) ----------
 // The iPhone app hands over this phone's push address; it's saved against whoever is signed in (once a day).
+// Only while notifications are allowed: Apple accepts a nudge to a phone that won't show it, so your buddy
+// would read "Nudged" for nothing. With no address saved, their Nudge button opens the share sheet instead.
 let pushDevice = window.__pushToken || null;
 function nativePushToken(token, env) { pushDevice = { token, env }; savePushDevice(); }
 async function savePushDevice() {
-  if (!pushDevice || !sb || !sbUser) return;
+  if (!pushDevice || !sb || !sbUser || notifyAllowed === null) return;
+  if (!notifyAllowed) {
+    try { if (localStorage.getItem('pushSaved') === 'off') return; } catch {}
+    const { error } = await sb.rpc('push_unregister', { p_token: pushDevice.token });
+    if (!error) try { localStorage.setItem('pushSaved', 'off'); } catch {}
+    return;
+  }
   const key = `${pushDevice.token}:${sbUser.id}:${todayISO()}`;
   try { if (localStorage.getItem('pushSaved') === key) return; } catch {}
   const { error } = await sb.rpc('push_register', { p_token: pushDevice.token, p_env: pushDevice.env, p_platform: 'ios' });
@@ -2805,7 +2821,7 @@ function gardenTasksHtml(p, me, others) {
     ${mineToday ? `<form class="inline bnote" data-form="buddy-note"><input name="note" maxlength="140" placeholder="Leave a note, e.g. SHL numerical 14/18" value="${escapeHtml(mineToday.n || '')}"><button class="mini-btn" type="submit">Save note</button></form>` : ''}
     ${waiting.length ? `<button class="btn full" data-act="buddy-nudge">Nudge ${escapeHtml(waiting.map((m) => m.name).join(' & '))} 👀</button>` : ''}
     ${others.length && nativeBridge() && notifyAllowed !== true ? (notifyAllowed === false
-      ? `<p class="help">Notifications are off for I Commit!, so ${escapeHtml(others[0].name.split(' ')[0])}’s nudges won’t show. Turn them on in Settings → Notifications.</p>`
+      ? `<p class="help">Notifications are off for I Commit!, so ${escapeHtml(others[0].name.split(' ')[0])}’s nudges won’t show. Turn them on in Settings → Notifications.</p>${deviceName() === 'iPhone' ? SETTINGS_LINK : ''}`
       : `<button class="btn full push-allow" data-act="push-allow">Get ${escapeHtml(others[0].name.split(' ')[0])}’s nudges on this phone 🔔</button>`) : ''}
   </section>`;
 }
@@ -4222,6 +4238,7 @@ const nativeBridge = () => (/(ICommitApp|CommitmentsMac)\/(1\.[1-9]|[2-9])/.test
 const deviceName = () => (/CommitmentsMac/.test(navigator.userAgent) ? 'Mac' : 'iPhone');
 const DEVICE_REMINDERS = { on: false, timed: true, lead: 10, deadlines: true, deadlineTime: '09:00', routines: true, nudgeTime: '20:00', summary: true, summaryTime: '07:30' };
 const REMINDER_MAX = 60; // iOS keeps at most 64 waiting
+const SETTINGS_LINK = '<a class="btn full" href="app-settings:">Open iPhone Settings</a>'; // I Commit!'s own page there
 let notifyAllowed = null; // what the device says: true, false, or null (not asked or not known)
 function deviceReminders() {
   try { return { ...DEVICE_REMINDERS, ...JSON.parse(localStorage.getItem('deviceReminders') || '{}') }; } catch { return { ...DEVICE_REMINDERS }; }
@@ -4240,9 +4257,12 @@ function reminderList(plan, p, now = Date.now()) {
     out.push({ id: `d:${x.key}:${x.date}`, at: at(addDaysISO(x.date, -1), p.deadlineTime), title: `Tomorrow: ${x.title}`, body: dayLabel(x.date), page: 'apps' });
   }
   for (const d of plan.days) {
-    const open = d.routines.filter((r) => !r.done).map((r) => r.t);
+    // a task that starts later than the evening reminder isn't late yet
+    const tasks = d.tasks.filter((x) => !x.done && !(x.time && x.time > p.nudgeTime)).map((x) => x.t);
+    const open = [...tasks, ...d.routines.filter((r) => !r.done).map((r) => r.t)];
     if (p.routines && open.length) {
-      out.push({ id: `r:${d.date}`, at: at(d.date, p.nudgeTime), title: `${open.length} routine${open.length === 1 ? '' : 's'} still to tick`, body: names(open), page: 'plan' });
+      const what = !tasks.length ? 'routine' : tasks.length === open.length ? 'task' : 'thing';
+      out.push({ id: `r:${d.date}`, at: at(d.date, p.nudgeTime), title: `${open.length} ${what}${open.length === 1 ? '' : 's'} still to tick`, body: names(open), page: 'plan' });
     }
     if (p.summary) {
       const timed = [...d.schedule, ...d.meetings, ...d.tasks.filter((x) => x.time)].sort((a, b) => (a.time || '99').localeCompare(b.time || '99'));
@@ -4270,14 +4290,29 @@ function pushDeviceReminders() {
 // Called from Swift: the app answers here after asking for, or checking, permission to notify.
 function nativeNotifyResult(allowed) {
   notifyAllowed = !!allowed;
+  // Said yes to the question asked on opening: reminders start, unless you've already chosen here.
+  if (allowed && askedOnOpen && !localStorage.getItem('deviceReminders')) localStorage.setItem('deviceReminders', JSON.stringify({ ...DEVICE_REMINDERS, on: true }));
+  askedOnOpen = false;
+  savePushDevice();
   sentReminders = '';
   pushDeviceReminders();
-  if ((route.page === 'notify' || route.tab === 'buddy') && !typing()) render();
+  if ((route.page === 'notify' || ['buddy', 'plan'].includes(route.tab)) && !typing()) render();
+}
+// The iPhone's own "Allow notifications?" window, once you're in the app (signed in, not a guest). iOS shows it
+// only once, and lists the app under Settings → Notifications only after it. The app doesn't answer
+// 'reminders-status' while the question is open, so no answer a moment later means it's still to ask.
+let askedOnOpen = false, askedThisVisit = false;
+function askToNotify() {
+  if (askedThisVisit || notifyAllowed !== null || !nativeBridge() || deviceName() !== 'iPhone') return;
+  if (document.hidden || !state || !state.account) return;
+  askedThisVisit = askedOnOpen = true;
+  nativeBridge().postMessage({ type: 'reminders-ask' });
 }
 if (nativeBridge()) {
   setInterval(pushDeviceReminders, 15e3);
   document.addEventListener('visibilitychange', () => { pushDeviceReminders(); if (document.visibilityState === 'visible') nativeBridge().postMessage({ type: 'reminders-status' }); });
   setTimeout(() => { nativeBridge().postMessage({ type: 'reminders-status' }); }, 1500);
+  setTimeout(() => { askToNotify(); setInterval(askToNotify, 3000); }, 4000); // again later: you may sign in after opening
 }
 function saveDeviceReminders(form) {
   const before = deviceReminders(), p = { ...before };
@@ -4431,7 +4466,7 @@ function reminderChoices(p) {
       <label class="f pad">How long before ${sel('lead', [[0, 'At the start'], [5, '5 minutes'], [10, '10 minutes'], [15, '15 minutes'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours']], p.lead)}</label>
       <label class="toggle-row"><input type="checkbox" name="deadlines" ${p.deadlines ? 'checked' : ''}><span>Application deadlines<small>The day before an application closes or a next step is due.</small></span></label>
       <label class="f pad">At ${time('deadlineTime', p.deadlineTime)}</label>
-      <label class="toggle-row"><input type="checkbox" name="routines" ${p.routines ? 'checked' : ''}><span>Routines not ticked<small>In the evening, listing the day's routines you haven't ticked yet.</small></span></label>
+      <label class="toggle-row"><input type="checkbox" name="routines" ${p.routines ? 'checked' : ''}><span>Tasks and routines not ticked<small>In the evening, listing what you haven't ticked yet that day.</small></span></label>
       <label class="f pad">At ${time('nudgeTime', p.nudgeTime)}</label>
       <label class="toggle-row"><input type="checkbox" name="summary" ${p.summary ? 'checked' : ''}><span>Morning briefing<small>The day's timeline, to-dos, routines and application dates.</small></span></label>
       <label class="f pad">At ${time('summaryTime', p.summaryTime)}</label>`;
@@ -4442,7 +4477,7 @@ function deviceRemindersHtml() {
   return `<form class="card" data-form="device-reminders" data-section="On this ${name}">
       <div class="card-head"><h2>On this ${name}</h2></div>
       <label class="toggle-row"><input type="checkbox" name="on" ${p.on ? 'checked' : ''}><span>Notifications from I Commit!<small>They arrive even when the app is closed. Open it at least once a week to keep them coming.</small></span></label>
-      ${p.on && notifyAllowed === false ? `<p class="small pad err">Notifications are switched off for I Commit! in your ${name}’s settings. Allow them there, then come back.</p>` : ''}
+      ${p.on && notifyAllowed === false ? `<p class="small pad err">Notifications are switched off for I Commit! in your ${name}’s settings. Allow them there, then come back.</p>${name === 'iPhone' ? SETTINGS_LINK : ''}` : ''}
       ${p.on ? `${reminderChoices(p)}
       <div class="btn-row"><button class="btn" type="button" data-act="device-test">Send a test</button></div>` : ''}
     </form>`;
@@ -6234,7 +6269,7 @@ function planHtml() {
     ${reviewBannerHtml()}
     ${signInHintHtml()}
     <div class="plan">
-      <div class="plan-days" data-section="Week">${planWeeklyHtml(wk, w)}${planStudyHtml(wk)}${DAY_NAMES.map((_, i) => planDayHtml(wk, w, i)).join('')}</div>
+      <div class="plan-days" data-section="Week">${planWeeklyHtml(wk, w)}${planStudyHtml(wk)}${DAY_NAMES.map((_, i) => planDayHtml(wk, w, i) + (cur && i === dayIndexOf(todayISO()) ? remindHintHtml() : '')).join('')}</div>
       <div class="plan-side">${whiteboardColHtml()}${focusCardHtml()}${puzzleCardHtml()}</div>
     </div>`;
 }
@@ -7689,6 +7724,14 @@ document.addEventListener('click', (e) => {
     case 'feed-make': case 'feed-copy': case 'feed-reset': case 'feed-stop': feedAction(act); break;
     case 'sign-out': signOut(); break;
     case 'guest-start': startGuest(); break;
+    case 'remind-hide': try { localStorage.setItem('remindHint', 'off'); } catch {} render(); break;
+    case 'remind-on': { // then shows the choices, and says so if the iPhone has them switched off
+      try { localStorage.setItem('deviceReminders', JSON.stringify({ ...deviceReminders(), on: true })); } catch {}
+      if (nativeBridge()) nativeBridge().postMessage({ type: 'reminders-ask' });
+      pushDeviceReminders();
+      location.hash = '#/reminders';
+      break;
+    }
     case 'signin-hide': try { localStorage.setItem('signinHint', 'off'); } catch {} render(); break;
     case 'buddy-refresh': buddyError = null; render(); refreshBuddy(); break;
     case 'apps-more': {

@@ -44,4 +44,6 @@ updates while the app is open, so after a day away it says "Open to see today". 
 is in `iOS/Widget/Assets.xcassets`.
 
 Notifications: the page works out the next reminders and the app schedules them on the device
-(`Notify/Reminders.swift`). Turn them on under Reminders inside the app.
+(`Notify/Reminders.swift`). Turn them on from the card on This week (iPhone), or under Reminders inside the app.
+Nudges from your tree buddy come through Apple's push service (`iOS/App/Push.swift`, `server/push.mjs`,
+`supabase/push.sql`); a phone's address is saved only while it allows notifications.
